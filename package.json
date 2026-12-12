@@ -46,6 +46,12 @@
     "cocreatejs",
     "shared-editing",
     "collaboration",
-    "realtime-framework"
+    "realtime-framework",
+    "collaborative-framework",
+    "collaborative-editing",
+    "conflict-free-replicated-data-types",
+    "realtime-collaboration",
+    "composable",
+    "distributed-data"
   ]
 }
