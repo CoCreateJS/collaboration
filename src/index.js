@@ -206,7 +206,7 @@ async function checkDb(data, flag) {
  * @private
  * @environment client
  */
-function insertChange(data) {
+function insertChange(data, onUpdate) {
     const { captureSelection, element, ...payloadData } = data;
     data = payloadData;
     const object = objects[getName(data)];
@@ -282,8 +282,8 @@ function insertChange(data) {
     const detail = { ...payload, ...textDiff(before, object.text), operation: change,
         string: object.text };
     if (element && !remote && !isRealtime(data))
-        localChange({ ...detail, elements: [element] }, object.text);
-    else if (remote || isRealtime(data)) localChange(detail, object.text);
+        localChange({ ...detail, elements: [element] }, object.text, onUpdate);
+    else if (remote || isRealtime(data)) localChange(detail, object.text, remote ? undefined : onUpdate);
     let selection = data.selection;
     if (!remote && captureSelection) {
         // An adapter failure must never prevent an already-applied edit reaching peers.
@@ -327,9 +327,9 @@ function broadcastChange(data) {
  * @private
  * @environment client
  */
-function localChange(data, string) {
+function localChange(data, string, onUpdate) {
     const localChange = new CustomEvent('cocreate-crdt-update', {
-        detail: { ...data, string },
+        detail: { ...data, string, ...(typeof onUpdate === 'function' ? { onUpdate } : {}) },
     });
     window.dispatchEvent(localChange);
 }
@@ -557,10 +557,10 @@ async function replaceText(data) {
  * @public
  * @environment client
  */
-async function updateText(data) {
+async function updateText(data, onUpdate) {
     let object = await getObject(data);
     if (object) {
-        if (!insertChange({ ...data })) return;
+        if (!insertChange({ ...data }, onUpdate)) return;
 
         if (isRealtime(data) && data.crud !== 'false' && data.save !== 'false') {
             if (data.upsert === undefined) data.upsert = true;
