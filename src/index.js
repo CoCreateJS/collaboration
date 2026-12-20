@@ -558,7 +558,9 @@ async function replaceText(data) {
  * @environment client
  */
 async function updateText(data) {
-    let object = await getObject(data);
+    if (['_id', 'organizationId'].includes(data.key)) return;
+    let object = objects[getName(data)];
+    if (!object?.sequence || !object.changeLog || object.loading) object = await getObject(data);
     if (object) {
         if (!insertChange({ ...data })) return;
 
