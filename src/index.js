@@ -492,37 +492,6 @@ async function updateSelection(data) {
 }
 
 /**
- * Syncs entire CRDT states from a remote source, often used for initial connection.
- *
- * @param {Object} data - The sync payload from the server.
- * @private
- * @environment client
- */
-function sync(data) {
-    if (data.clientId === getClientId()) return;
-
-    if (data.array.includes('crdt')) {
-        if (data.object && data.object[0]) {
-            let Data = data.object[0];
-            let name = Data.name;
-            let object = objects[name];
-
-            if (object && Data.crud) {
-                Data.crud.value = Data.text;
-                Data.crud.start = 0;
-                Data.crud.length = object['text'].length;
-
-                object['changeLog'] = Data.changeLog;
-                object['text'] = Data.text;
-
-                localChange(Data.crud, Data.text);
-                console.log('crdtSync');
-            }
-        }
-    }
-}
-
-/**
  * Helper to fetch the current full text of a tracked field.
  *
  * @param {CRDTData} data - The document tracking configuration.
