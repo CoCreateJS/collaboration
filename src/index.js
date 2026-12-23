@@ -66,29 +66,6 @@ const isRealtime = data => data.realtime === true || data.realtime === 'true';
 
 
 /**
- * Pure helper function to replace String.prototype.customSplice.
- * Prevents global prototype pollution while allowing string mutation logic.
- *
- * @param {string} str - The original string.
- * @param {number} index - The zero-based index at which to start changing the string.
- * @param {number} count - The number of characters to remove.
- * @param {string} [add=""] - The string to insert.
- * @returns {string} The modified string.
- *
- * @example
- * spliceString("Hello World", 6, 5, "CRDT"); // Returns "Hello CRDT"
- * @private
- * @environment client
- */
-function spliceString(str, index, count, add) {
-    if (index < 0) {
-        index = str.length + index;
-        if (index < 0) index = 0;
-    }
-    return str.slice(0, index) + (add || "") + str.slice(index + Math.abs(count));
-}
-
-/**
  * Retrieves the internal CRDT tracking object for a specific field.
  * If it doesn't exist locally, it queries the database for the changelog.
  *
@@ -113,8 +90,6 @@ async function getObject(data) {
             });
             changeLog = response?.object?.[0]?.changeLog || [];
         }
-        object.undoLog = new Map();
-        object.redoLog = new Map();
         object.undoStack = [];
         object.redoStack = [];
         object.changeLog = [...new Map(changeLog.filter(Boolean).map(change => [change.id, { ...change }])).values()];
