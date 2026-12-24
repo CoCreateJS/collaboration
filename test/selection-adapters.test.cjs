@@ -7,6 +7,7 @@ const { pathToFileURL } = require("node:url");
 
 const workspace = path.resolve(__dirname, "../../..");
 const editorEntry = require.resolve("@cocreate/editor", { paths: [workspace] });
+const crdtEntry = path.resolve(__dirname, "../src/index.js");
 const editorSource = path.dirname(editorEntry);
 const field = { array: "notes", object: "record", key: "content", read: "false", realtime: true };
 
@@ -35,10 +36,12 @@ function setup({ frame = "local", client = frame } = {}) {
         CustomEvent: class {
             constructor(name, options) { this.type = name; this.detail = options.detail; }
         },
+        attachEditorCursors() {},
         window: { CoCreate: { db, socket }, dispatchEvent: event => events.push(event) }
     });
     const source = fs.readFileSync(path.join(__dirname, "../src/index.js"), "utf8")
         .replace(/^import .*;\n/gm, "")
+        .replace(/^export \{ attachEditorCursors \};\n/gm, "")
         .replace(/export default (.*);/, "globalThis.api = $1;");
     const sequence = fs.readFileSync(path.join(__dirname, "../src/sequence.js"), "utf8")
         .replace(/^export /gm, "");
@@ -121,19 +124,17 @@ test("current Editor selection APIs preserve rich anchor direction and expose na
 });
 
 test("CRDT publishes field identity, collaborator presence, and resolved selections for Cursors", async () => {
-    const cursorsEntry = require.resolve("@cocreate/cursors", {
-        paths: [path.join(workspace, "client")]
-    });
     const previousWindow = globalThis.window;
     const cursorListeners = new Map();
     globalThis.window = {
+        CoCreate: { socket: { listen() {} } },
         addEventListener: (name, listener) => cursorListeners.set(name, listener),
         dispatchEvent: () => true
     };
     try {
-        const cursors = await import(`${pathToFileURL(cursorsEntry).href}?cl023`);
-        assert.equal(typeof cursors.attachEditorCursors, "function");
-        assert.equal(cursors.default.attachEditorCursors, cursors.attachEditorCursors);
+        const crdt = await import(`${pathToFileURL(crdtEntry).href}?cl031`);
+        assert.equal(typeof crdt.attachEditorCursors, "function");
+        assert.equal(crdt.default.attachEditorCursors, crdt.attachEditorCursors);
         assert.equal(cursorListeners.has("cocreate-crdt-selection"), true);
     } finally {
         if (previousWindow === undefined) delete globalThis.window;

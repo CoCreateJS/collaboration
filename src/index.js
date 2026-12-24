@@ -24,6 +24,7 @@ import { getValueFromObject, ulid, ulidDecode } from '@cocreate/utils';
 import { prepareChange, replaySequence, applyOperation, inverseChange, textDiff, serializeDeletions } from './sequence.js';
 import { anchorSelection, resolveSelection } from './selection.js';
 import { assignRun, clearRun, commitRun, reconcileRuns } from './runs.js';
+import { attachEditorCursors } from './cursors.js';
 
 /**
  * @typedef {Object} CRDTData
@@ -718,7 +719,8 @@ function endRun(data) {
         getFrameId() || (data.scope && 'local'));
 }
 
-export default { getText, updateText, replaceText, undoText, redoText, updateSelection, getSelection, getSelections, endRun };
+export { attachEditorCursors };
+export default { getText, updateText, replaceText, undoText, redoText, updateSelection, getSelection, getSelections, endRun, attachEditorCursors };
 
 /**
  * CoCreate crdt

@@ -21,10 +21,12 @@ function setup({ read, ids, frame = 'local', client = frame } = {}) {
         localStorage: { getItem: () => 'user' }, console,
         crypto: require('node:crypto').webcrypto, TextEncoder,
         CustomEvent: class { constructor(name, options) { this.type=name; this.detail=options.detail; } },
+        attachEditorCursors() {},
         window: { CoCreate: { db, socket }, dispatchEvent: event => events.push(event) }
     });
     const source = fs.readFileSync('src/index.js','utf8').replace(/\r\r\n/g,'\n')
-        .replace(/^import .*;\n/gm,'').replace(/export default (.*);/, 'globalThis.api = $1; globalThis.internal = { objects, getName, viewVersion, createSnapshot, replaySequence, applyOperation, inverseChange, reconcileRuns };');
+        .replace(/^import .*;\n/gm,'').replace(/^export \{ attachEditorCursors \};\n/gm, '')
+        .replace(/export default (.*);/, 'globalThis.api = $1; globalThis.internal = { objects, getName, viewVersion, createSnapshot, replaySequence, applyOperation, inverseChange, reconcileRuns };');
     const sequence = fs.readFileSync('src/sequence.js','utf8').replace(/^export /gm,'');
     const selection = fs.readFileSync('src/selection.js','utf8')
         .replace(/^export /gm,'').replace(/^import .*;\n/gm,'');
