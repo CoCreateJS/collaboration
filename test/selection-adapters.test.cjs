@@ -1,77 +1,184 @@
-const {test}=require('node:test');
-const assert=require('node:assert/strict');
-const fs=require('node:fs');
-const vm=require('node:vm');
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { pathToFileURL } = require("node:url");
 
-test('Text captures the resulting selection once and suppresses duplicate cursor packets',()=>{
-    const source=fs.readFileSync('../CoCreate-text/src/index.js','utf8').replace(/\r\n/g,'\n');
-    const adapter=source.slice(source.indexOf('let previousPosition'),source.indexOf('function updateElements'))
-        .replace('export function','function');
-    const listeners={}, edits=[],positions=[];
-    const element={tagName:'TEXTAREA',start:2,end:2,hasAttribute:()=>true,ownerDocument:{documentElement:{}}};
-    const context=vm.createContext({
-        window:{addEventListener:(name,fn)=>listeners[name]=fn},
-        getAttributes:()=>({array:'notes',object:'record',key:'content'}),
-        getSelection:target=>({start:target.start,end:target.end,anchor:target.end,head:target.start}),
-        cursors:{getPresence:()=>({userName:'writer'})},
-        crdt:{updateSelection:data=>positions.push(data),updateText:data=>{
-            edits.push(data);
-            element.start=1;element.end=3;
-            listeners['cocreate-crdt-update']({detail:{}});
-            const selection=data.captureSelection();
-            assert.deepEqual({...selection},{anchor:3,head:1});
-        }}
+const workspace = path.resolve(__dirname, "../../..");
+const editorEntry = require.resolve("@cocreate/editor", { paths: [workspace] });
+const editorSource = path.dirname(editorEntry);
+const field = { array: "notes", object: "record", key: "content", read: "false", realtime: true };
+
+function setup({ frame = "local", client = frame } = {}) {
+    let counter = 0;
+    const events = [], packets = [], requests = [], listeners = {};
+    const socket = {
+        clientId: client,
+        frameId: frame,
+        listen: (name, fn) => listeners[name] = fn,
+        send: packet => packets.push(structuredClone(packet))
+    };
+    const db = { execute: async request => {
+        requests.push(structuredClone(request));
+        return { object: [] };
+    } };
+    const context = vm.createContext({
+        getValueFromObject: (object, key) => object?.[key],
+        uuid: () => "uuid",
+        ulid: () => String(++counter).padStart(26, "0"),
+        ulidDecode: id => Number(id.slice(0, 10)),
+        localStorage: { getItem: () => "user" },
+        console,
+        crypto: require("node:crypto").webcrypto,
+        TextEncoder,
+        CustomEvent: class {
+            constructor(name, options) { this.type = name; this.detail = options.detail; }
+        },
+        window: { CoCreate: { db, socket }, dispatchEvent: event => events.push(event) }
     });
-    vm.runInContext(adapter+`\nfunction updateElements(){sendPosition(testElement);}\nglobalThis.api={updateText,sendPosition};\n_crdtUpdateListener();`,context);
-    context.testElement=element;
-    context.api.updateText({element,value:'abc',start:0});
-    context.api.sendPosition(element); // selectionchange after rendering the same edit
-    assert.equal(edits.length,1);assert.equal(positions.length,0);
-    element.start=0;context.api.sendPosition(element);
-    assert.equal(positions.length,1);
-    assert.deepEqual({...positions[0].selection},{anchor:3,head:0});
-});
+    const source = fs.readFileSync(path.join(__dirname, "../src/index.js"), "utf8")
+        .replace(/^import .*;\n/gm, "")
+        .replace(/export default (.*);/, "globalThis.api = $1;");
+    const sequence = fs.readFileSync(path.join(__dirname, "../src/sequence.js"), "utf8")
+        .replace(/^export /gm, "");
+    const selection = fs.readFileSync(path.join(__dirname, "../src/selection.js"), "utf8")
+        .replace(/^export /gm, "")
+        .replace(/^import .*;\n/gm, "");
+    const runs = fs.readFileSync(path.join(__dirname, "../src/runs.js"), "utf8")
+        .replace(/^export /gm, "");
+    vm.runInContext(`${sequence}\n${selection}\n${runs}\n${source}`, context);
+    return {
+        api: context.api,
+        events,
+        packets,
+        requests,
+        remote: (data, socketId) => listeners.crdt({ data: structuredClone(data), socketId })
+    };
+}
 
-test('Editor owns native selection direction and delegates rich selection to its source mapper',async()=>{
-    const source=fs.readFileSync('../CoCreate-editor/src/adapters.js','utf8');
-    const fn=source.slice(source.indexOf('export async function getSelection'),source.indexOf('export async function setSelection'))
-        .replace('export async function','async function');
-    const richSelection={anchor:4,head:1,from:1,to:4,empty:false,type:'text'};
-    const context=vm.createContext({isFrame:()=>false,
-        isNative:element=>element.tagName==='TEXTAREA',native:{has:()=>true},
-        rich:{getSelection:()=>richSelection}});
-    vm.runInContext(fn+'\nglobalThis.readSelection=getSelection;',context);
-    const input={tagName:'TEXTAREA',selectionStart:1,selectionEnd:4,selectionDirection:'backward'};
-    assert.deepEqual({...await context.readSelection(input)},richSelection);
-    assert.equal(await context.readSelection({tagName:'DIV'}),richSelection);
-});
-
-test('Cursors consumes resolved CRDT selection and blur from the same update path',()=>{
-    const source=fs.readFileSync('../CoCreate-cursors/src/index.js','utf8').replace(/\r\n/g,'\n');
-    const listener=source.slice(source.indexOf('window.addEventListener("cocreate-crdt-selection"'),source.indexOf('socket.listen("cursor"'));
-    let receive;const drawn=[],removed=[];
-    vm.runInNewContext(listener,{
-        window:{addEventListener:(name,fn)=>receive=fn},socket:{frameId:'local'},
-        drawCursors:selection=>drawn.push(selection),removeCursor:id=>removed.push(id),
-        localStorage:{getItem:()=>null},cursorBackground:'gray'
+test("the current Editor input adapter captures async selection and CRDT avoids a duplicate selection packet", async () => {
+    const { bindEditorInput } = await import(pathToFileURL(path.join(editorSource, "events.js")));
+    const crdt = setup();
+    await crdt.api.updateText({ ...field, start: 0, value: "ab" });
+    crdt.packets.length = 0;
+    crdt.events.length = 0;
+    let value = "ab";
+    let submitted;
+    let finishUpdate;
+    const updateFinished = new Promise(resolve => finishUpdate = resolve);
+    const element = new EventTarget();
+    const binding = bindEditorInput(element, {
+        readValue: () => value,
+        getSelection: async () => ({ start: 2, end: 2, anchor: 2, head: 2 }),
+        onUpdate: async change => {
+            submitted = change;
+            try {
+                await crdt.api.updateText({ ...field, start: change.start, length: change.length,
+                    value: change.value, string: change.string,
+                    captureSelection: () => ({ anchor: 3, head: 3 }) });
+            } finally {
+                finishUpdate();
+            }
+        }
     });
-    receive({detail:{frameId:'remote',socketId:'peer',clientId:'browser',selection:{},
-        resolved:{anchor:4,head:1,start:1,end:4},presence:{userName:'Alice'}}});
-    assert.equal(drawn.length,1);assert.equal(drawn[0].start,1);assert.equal(drawn[0].end,4);
-    assert.equal(drawn[0].userName,'Alice');
-    receive({detail:{frameId:'remote',socketId:'peer',selection:null}});
-    assert.deepEqual(removed,['peer']);
+    element.dispatchEvent(new Event("beforeinput", { cancelable: true }));
+    value = "abx";
+    const input = new Event("input");
+    Object.assign(input, { inputType: "insertText", data: "x" });
+    element.dispatchEvent(input);
+    await updateFinished;
+    await crdt.api.updateSelection({ ...field, selection: { anchor: 3, head: 3 } });
+    binding.disconnect();
+
+    assert.deepEqual({ start: submitted.start, length: submitted.length, value: submitted.value },
+        { start: 2, length: 0, value: "x" });
+    assert.equal(await crdt.api.getText(field), "abx");
+    assert.equal(crdt.packets.length, 1, "the same post-edit selection is not broadcast twice");
+    assert.deepEqual({ ...crdt.events.find(event => event.type === "cocreate-crdt-selection").detail.resolved },
+        { anchor: 3, head: 3, start: 3, end: 3 });
 });
 
-test('blur clears selection and allows the same position to be shared on refocus',()=>{
-    const source=fs.readFileSync('../CoCreate-text/src/index.js','utf8').replace(/\r\n/g,'\n');
-    const blur=source.slice(source.indexOf('function _blur('),source.indexOf('function _cut('));
-    const packets=[];
-    const context=vm.createContext({previousPosition:{start:1},
-        getAttributes:()=>({array:'notes',object:'record',key:'content'}),
-        crdt:{updateSelection:data=>packets.push(data)}});
-    vm.runInContext(blur+'\nglobalThis.blur=_blur;',context);
-    context.blur({currentTarget:{getAttribute:()=> 'true'}});
-    assert.equal(packets[0].selection,null);
-    assert.equal(Object.keys(context.previousPosition).length,0);
+test("current Editor selection APIs preserve rich anchor direction and expose native text offsets", async () => {
+    const { getSelection } = await import(pathToFileURL(path.join(editorSource, "selection.js")));
+    const input = { selectionStart: 1, selectionEnd: 4, selectionDirection: "backward" };
+    assert.deepEqual(getSelection(input), { start: 1, end: 4 });
+
+    const textNode = { data: "abcd" };
+    const root = { ownerDocument: null, contains: node => node === textNode };
+    const nativeSelection = { rangeCount: 1, anchorNode: textNode, anchorOffset: 4,
+        focusNode: textNode, focusOffset: 1 };
+    const document = {
+        getSelection: () => nativeSelection,
+        createRange: () => ({
+            selectNodeContents() {},
+            setEnd(node, offset) { this.node = node; this.offset = offset; },
+            toString() { return this.node.data.slice(0, this.offset); }
+        })
+    };
+    root.ownerDocument = document;
+    assert.deepEqual(getSelection(root), { start: 1, end: 4, anchor: 4, head: 1 });
+});
+
+test("CRDT publishes field identity, collaborator presence, and resolved selections for Cursors", async () => {
+    const cursorsEntry = require.resolve("@cocreate/cursors", {
+        paths: [path.join(workspace, "client")]
+    });
+    const previousWindow = globalThis.window;
+    const cursorListeners = new Map();
+    globalThis.window = {
+        addEventListener: (name, listener) => cursorListeners.set(name, listener),
+        dispatchEvent: () => true
+    };
+    try {
+        const cursors = await import(`${pathToFileURL(cursorsEntry).href}?cl023`);
+        assert.equal(typeof cursors.attachEditorCursors, "function");
+        assert.equal(cursors.default.attachEditorCursors, cursors.attachEditorCursors);
+        assert.equal(cursorListeners.has("cocreate-crdt-selection"), true);
+    } finally {
+        if (previousWindow === undefined) delete globalThis.window;
+        else globalThis.window = previousWindow;
+    }
+
+    const writer = setup({ frame: "writer-frame", client: "writer-client" });
+    const viewer = setup({ frame: "viewer-frame", client: "viewer-client" });
+    await writer.api.updateText({ ...field, start: 0, value: "abcd",
+        selection: { anchor: 3, head: 1 }, presence: { userName: "Alice", color: "blue" } });
+    await viewer.api.getText(field);
+    viewer.remote(writer.packets[0].data, "socket-writer");
+
+    const event = viewer.events.filter(item => item.type === "cocreate-crdt-selection").at(-1).detail;
+    assert.deepEqual({ array: event.array, object: event.object, key: event.key },
+        { array: field.array, object: field.object, key: field.key });
+    assert.equal(event.socketId, "socket-writer");
+    assert.equal(event.clientId, "writer-client");
+    assert.equal(event.frameId, "writer-frame");
+    assert.deepEqual({ ...event.resolved }, { anchor: 3, head: 1, start: 1, end: 3 });
+    assert.equal(event.presence.userName, "Alice");
+    assert.equal(viewer.api.getSelections({ ...field, key: "another-field" }).length, 0);
+
+    await writer.api.updateSelection({ ...field, selection: null });
+    viewer.remote(writer.packets[1].data, "socket-writer");
+    const cleared = viewer.events.filter(item => item.type === "cocreate-crdt-selection").at(-1).detail;
+    assert.equal(cleared.selection, null);
+    assert.equal(cleared.resolved, null);
+});
+
+test("clearing a CRDT selection allows the same position to be shared again", async () => {
+    const client = setup();
+    await client.api.updateText({ ...field, start: 0, value: "abcd" });
+    client.packets.length = 0;
+    client.events.length = 0;
+    const position = { ...field, selection: { anchor: 3, head: 1 } };
+    await client.api.updateSelection(position);
+    await client.api.updateSelection({ ...field, selection: null });
+    assert.equal(client.api.getSelection(field), null);
+    await client.api.updateSelection(position);
+
+    assert.equal(client.packets.length, 3);
+    assert.deepEqual({ ...client.api.getSelection(field) }, { anchor: 3, head: 1, start: 1, end: 3 });
+    const events = client.events.filter(event => event.type === "cocreate-crdt-selection");
+    assert.equal(events.length, 3);
+    assert.equal(events[1].detail.selection, null);
+    assert.deepEqual({ ...events[2].detail.resolved }, { anchor: 3, head: 1, start: 1, end: 3 });
 });
