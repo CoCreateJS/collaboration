@@ -1,6 +1,11 @@
 // Stable identities belong to source characters, not transient numeric positions.
 // Indexes use UTF-16 code units to match String.slice and existing editor APIs.
 const tokenId = (operation, index) => `${operation}:${index}`;
+export function hasDeletions(markers) { return typeof markers === 'string' || !!markers?.size; }
+function addDeletion(node, id) { const current = node.deletedBy; if (current == null) node.deletedBy = id; else if (typeof current === 'string') { if (current !== id) node.deletedBy = new Set([current, id]); } else current.add(id); }
+function removeDeletion(node, id) { const current = node.deletedBy; if (current === id) node.deletedBy = null; else if (current instanceof Set) { current.delete(id); if (!current.size) node.deletedBy = null; else if (current.size === 1) node.deletedBy = current.values().next().value; } }
+function restoreDeletions(value) { if (!value?.length) return null; return value.length === 1 ? value[0] : new Set(value); }
+export function serializeDeletions(value) { return value == null ? [] : typeof value === 'string' ? [value] : [...value]; }
 
 function compareBranches(a, b, parent) {
     const continuing = node => !!node.runId && node.runId === parent?.runId && node.clientId === parent?.clientId;
@@ -62,7 +67,7 @@ function visibleState(nodes) {
         if (visited.has(node.id)) continue;
         visited.add(node.id);
         order.push(node);
-        if (!node.deletedBy.size) visible.push(node);
+        if (!hasDeletions(node.deletedBy)) visible.push(node);
         const descendants = children.get(node.id) || [];
         for (let i = descendants.length - 1; i >= 0; i--) stack.push(descendants[i]);
     }
@@ -93,12 +98,12 @@ export function replaySequence(log) {
     const applied = new Set();
     const operations = new Map();
     if (snapshot?.sequence) {
-        for (const node of snapshot.sequence) nodes.set(node.id, { ...node, deletedBy: new Set(node.deletedBy) });
+        for (const node of snapshot.sequence) nodes.set(node.id, { ...node, deletedBy: restoreDeletions(node.deletedBy) });
     } else if (snapshot) {
         let after = null;
         for (let index = 0; index < snapshot.value.length; index++) {
             const id = tokenId(snapshot.id, index);
-            nodes.set(id, { id, operation: snapshot.id, index, after, value: snapshot.value[index], deletedBy: new Set() });
+            nodes.set(id, { id, operation: snapshot.id, index, after, value: snapshot.value[index], deletedBy: null });
             after = id;
         }
     }
@@ -121,22 +126,22 @@ export function replaySequence(log) {
         for (let index = 0; index < change.value.length; index++) {
             const id = tokenId(change.id, index);
             nodes.set(id, { id, operation: change.id, index, after, value: change.value[index],
-                clientId: change.clientId, runId: change.runId, right: change.right, deletedBy: new Set() });
+                clientId: change.clientId, runId: change.runId, right: change.right, deletedBy: null });
             after = id;
         }
         for (const id of change.targets || []) {
             deletions.push([id, change.id]);
             // Apply immediately too, for positional legacy entries later in this replay.
-            nodes.get(id)?.deletedBy.add(change.id);
+            const node = nodes.get(id); if (node) addDeletion(node, change.id);
         }
         for (const restore of change.restores || []) {
             restorations.push(restore);
-            nodes.get(restore.target)?.deletedBy.delete(restore.deletion);
+            const node = nodes.get(restore.target); if (node) removeDeletion(node, restore.deletion);
         }
     }
     // Preserve deletes/restores delivered before the insertion they reference.
-    for (const [id, deletion] of deletions) nodes.get(id)?.deletedBy.add(deletion);
-    for (const { target, deletion } of restorations) nodes.get(target)?.deletedBy.delete(deletion);
+    for (const [id, deletion] of deletions) { const node = nodes.get(id); if (node) addDeletion(node, deletion); }
+    for (const { target, deletion } of restorations) { const node = nodes.get(target); if (node) removeDeletion(node, deletion); }
     return { ...visibleState(nodes), seenIds: new Set([...seen, ...applied]), operations };
 }
 

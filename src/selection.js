@@ -1,3 +1,4 @@
+import { hasDeletions } from "./sequence.js";
 // Selection offsets are UTF-16 source offsets, just like text operations.
 // Both neighbors survive deletion as tombstones. Affinity chooses a side when
 // concurrent text is inserted into the same gap.
@@ -39,13 +40,13 @@ export function resolveSelection(state, selection) {
             let offset = 0;
             for (const node of state.order) {
                 offsets.set(node.id, offset);
-                if (!node.deletedBy.size) offset++;
+                if (!hasDeletions(node.deletedBy)) offset++;
             }
             selectionOffsets.set(state, offsets);
         }
         const offset = offsets.get(id);
         if (offset === undefined) return undefined;
-        return offset + (point.affinity === 'left' && !state.nodes.get(id).deletedBy.size ? 1 : 0);
+        return offset + (point.affinity === 'left' && !hasDeletions(state.nodes.get(id).deletedBy) ? 1 : 0);
     };
     const anchor = endpoint(selection.anchor), head = endpoint(selection.head);
     if (anchor === undefined || head === undefined) return undefined;

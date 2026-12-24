@@ -26,7 +26,8 @@ function setup({ read, ids, frame = 'local', client = frame } = {}) {
     const source = fs.readFileSync('src/index.js','utf8').replace(/\r\r\n/g,'\n')
         .replace(/^import .*;\n/gm,'').replace(/export default (.*);/, 'globalThis.api = $1; globalThis.internal = { objects, getName, viewVersion, createSnapshot };');
     const sequence = fs.readFileSync('src/sequence.js','utf8').replace(/^export /gm,'');
-    const selection = fs.readFileSync('src/selection.js','utf8').replace(/^export /gm,'');
+    const selection = fs.readFileSync('src/selection.js','utf8')
+        .replace(/^export /gm,'').replace(/^import .*;\n/gm,'');
     const runs = fs.readFileSync('src/runs.js','utf8').replace(/^export /gm,'');
     vm.runInContext(sequence + '\n' + selection + '\n' + runs + '\n' + source,context);
     return { api: context.api, internal: context.internal, events, packets, requests, socket,

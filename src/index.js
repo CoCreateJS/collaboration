@@ -21,7 +21,7 @@
 // For details, visit <https://CoCreateJS.com/licenses/> or contact us at sales@CoCreateJS.com.
 
 import { getValueFromObject, ulid, ulidDecode } from '@cocreate/utils';
-import { prepareChange, replaySequence, inverseChange, textDiff } from './sequence.js';
+import { prepareChange, replaySequence, inverseChange, textDiff, serializeDeletions } from './sequence.js';
 import { anchorSelection, resolveSelection } from './selection.js';
 import { assignRun, clearRun, reconcileRuns } from './runs.js';
 
@@ -656,7 +656,7 @@ async function createSnapshot(data, countThreshold = 5000, timeGracePeriodMs = 7
     const snapshotChange = {
         id: lastCompressedChange.id, type: 'snapshot', format: 2,
         value: prefix.text, start: 0, length: 0, clientId: getClientId(), frameId: getFrameId(),
-        sequence: [...prefix.nodes.values()].map(node => ({ ...node, deletedBy: [...node.deletedBy] })),
+        sequence: [...prefix.nodes.values()].map(node => ({ ...node, deletedBy: serializeDeletions(node.deletedBy) })),
         seenIds: [...prefix.seenIds], version: true
     };
     object.changeLog = [snapshotChange, ...retainedLog];
