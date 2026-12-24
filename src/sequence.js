@@ -14,6 +14,7 @@ function compareBranches(a, b, parent) {
 }
 
 function orderBranches(list, parentId, nodes) {
+    if (list.length < 2) return list;
     // Observed placement takes precedence over concurrent client priority. If a
     // user inserts before existing content, retain that explicit right boundary.
     const edges = new Map(list.map(node => [node.id, new Set()]));
