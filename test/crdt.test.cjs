@@ -24,7 +24,7 @@ function setup({ read, ids, frame = 'local', client = frame } = {}) {
         window: { CoCreate: { db, socket }, dispatchEvent: event => events.push(event) }
     });
     const source = fs.readFileSync('src/index.js','utf8').replace(/\r\r\n/g,'\n')
-        .replace(/^import .*;\n/gm,'').replace(/export default (.*);/, 'globalThis.api = $1; globalThis.internal = { objects, getName, viewVersion, createSnapshot, replaySequence, applyOperation };');
+        .replace(/^import .*;\n/gm,'').replace(/export default (.*);/, 'globalThis.api = $1; globalThis.internal = { objects, getName, viewVersion, createSnapshot, replaySequence, applyOperation, inverseChange };');
     const sequence = fs.readFileSync('src/sequence.js','utf8').replace(/^export /gm,'');
     const selection = fs.readFileSync('src/selection.js','utf8')
         .replace(/^export /gm,'').replace(/^import .*;\n/gm,'');
@@ -79,6 +79,83 @@ test('undo and redo invert middle replacements and leave a dense operation log',
     const log=s.internal.objects[s.internal.getName(field)].changeLog;
     assert.equal(log.length,4);assert.ok(log.every(Boolean));
     assert.equal((await s.internal.viewVersion({...field})).value,'abXYef');
+});
+
+test('inverseChange preserves metadata at the small and large target thresholds', () => {
+    const s=setup(),baseId='00000000000000000000000001',base={id:baseId,format:2,type:'insert',value:'abcdefghij',
+        left:null,right:null,targets:[],restores:[],clientId:'base',frameId:'base'};
+    for(const count of [1,8,9]) {
+        const id=String(count+1).padStart(26,'0'),value='x'.repeat(count),change={id,format:2,type:'insert',value,
+            start:5,length:0,left:`${baseId}:4`,right:`${baseId}:5`,targets:[],restores:[],clientId:'local',frameId:'local'};
+        const state=s.internal.replaySequence([base,change]);
+        const inverse=s.internal.inverseChange(state,change,'00000000000000000000000099',field);
+        assert.deepEqual(Array.from(inverse.targets),Array.from({length:count},(_,index)=>`${id}:${index}`));
+        assert.equal(inverse.start,5);assert.equal(inverse.length,count);assert.equal(inverse.removedValue,value);
+        assert.equal(inverse.value,'');assert.equal(inverse.format,2);assert.equal(inverse.history,true);
+        assert.equal(inverse.left,change.left);assert.equal(inverse.right,change.right);
+    }
+});
+
+test('inverseChange preserves duplicate targets and omits missing or nonvisible positions', () => {
+    const s=setup(),baseId='00000000000000000000000001',base={id:baseId,format:2,type:'insert',value:'abcdefghij',
+        left:null,right:null,targets:[],restores:[],clientId:'base',frameId:'base'},state=s.internal.replaySequence([base]);
+    const duplicated={id:'00000000000000000000000020',value:'',start:4,left:null,right:null,targets:[],restores:[
+        {target:`${baseId}:1`,deletion:'delete-a'},{target:`${baseId}:1`,deletion:'delete-b'},
+        ...Array.from({length:7},(_,index)=>({target:`missing:${index}`,deletion:'missing'}))
+    ]};
+    const duplicateInverse=s.internal.inverseChange(state,duplicated,'00000000000000000000000021',field);
+    assert.equal(duplicateInverse.targets.length,9);
+    assert.equal(duplicateInverse.targets[0],`${baseId}:1`);assert.equal(duplicateInverse.targets[1],`${baseId}:1`);
+    assert.equal(duplicateInverse.start,1);assert.equal(duplicateInverse.length,2);assert.equal(duplicateInverse.removedValue,'bb');
+
+    const deletion={id:'00000000000000000000000030',format:2,type:'delete',value:'',left:null,right:null,
+        targets:Array.from({length:9},(_,index)=>`${baseId}:${index}`),restores:[]};
+    const hidden=s.internal.replaySequence([base,deletion]);
+    const restore={id:'00000000000000000000000031',value:'',start:0,left:null,right:null,targets:[],
+        restores:deletion.targets.map(target=>({target,deletion:deletion.id}))};
+    const hiddenInverse=s.internal.inverseChange(hidden,restore,'00000000000000000000000032',field);
+    assert.equal(hiddenInverse.targets.length,9);assert.equal(hiddenInverse.start,0);
+    assert.equal(hiddenInverse.length,0);assert.equal(hiddenInverse.removedValue,'');
+});
+
+test('large paste undo and redo preserve noncontiguous targets and selection after a remote insertion', async () => {
+    const s=setup(),baseId='00000000000000000000000001',pasteId='00000000000000000000000002',remoteId='00000000000000000000000003';
+    await s.api.updateText({...field,id:baseId,start:0,value:'AB'});
+    const paste='a🙂bcdefgh';
+    await s.api.updateText({...field,id:pasteId,start:1,value:paste,selection:{anchor:7,head:7}});
+    const object=s.internal.objects[s.internal.getName(field)],change=object.changeLog.find(entry=>entry.id===pasteId);
+    const rightIndex=object.sequence.visible.findIndex(node=>node.id===`${pasteId}:5`);
+    const left=object.sequence.visible[rightIndex-1].id,right=object.sequence.visible[rightIndex].id;
+    s.remote({...field,id:remoteId,format:2,type:'insert',start:rightIndex,length:0,value:'R',left,right,
+        targets:[],restores:[],clientId:'remote',frameId:'remote'});
+    const inverse=s.internal.inverseChange(object.sequence,change,'00000000000000000000000004',field);
+    assert.deepEqual(Array.from(inverse.targets),Array.from({length:paste.length},(_,index)=>`${pasteId}:${index}`));
+    assert.equal(inverse.length,paste.length);assert.equal(inverse.removedValue,paste);
+    const beforeUndo=await s.api.getText(field);
+    await s.api.undoText(field);
+    assert.equal(await s.api.getText(field),'ARB');
+    const selectionAfterUndo=await s.api.getSelection(field);
+    assert.ok(Number.isInteger(selectionAfterUndo.anchor));
+    await s.api.redoText(field);
+    assert.equal(await s.api.getText(field),beforeUndo);
+    assert.ok(Number.isInteger((await s.api.getSelection(field)).anchor));
+    await s.api.undoText(field);assert.equal(await s.api.getText(field),'ARB');
+    await s.api.redoText(field);assert.equal(await s.api.getText(field),beforeUndo);
+});
+
+test('a paste added after snapshot restoration can still be undone and redone', async () => {
+    const s=setup();
+    await s.api.updateText({...field,start:0,value:'AB'});
+    await s.api.updateText({...field,start:2,value:'CD'});
+    await s.internal.createSnapshot({...field,save:'false'},2,0);
+    const log=structuredClone(s.internal.objects[s.internal.getName(field)].changeLog);
+    const restored=setup({read:request=>request.array==='crdt'?{object:[{changeLog:log}]}:{object:[]}});
+    const data={...field,read:'true'};
+    await restored.api.getText(data);
+    const original=await restored.api.getText(data);
+    await restored.api.updateText({...data,start:2,value:'0123456789'});
+    await restored.api.undoText(data);assert.equal(await restored.api.getText(data),original);
+    await restored.api.redoText(data);assert.equal(await restored.api.getText(data),'AB0123456789CD');
 });
 
 test('parallel initial reads share one load and retain remote arrivals during loading', async () => {

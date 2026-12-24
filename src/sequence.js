@@ -209,7 +209,15 @@ export function replaySequence(log) {
 export function inverseChange(state, change, id, data) {
     const inserted = Array.from({ length: change.value.length }, (_, index) => tokenId(change.id, index));
     const targets = [...inserted, ...(change.restores || []).map(restore => restore.target)];
-    const indexes = targets.map(target => state.visible.findIndex(node => node.id === target)).filter(index => index >= 0);
+    let indexes;
+    if (targets.length > 8) {
+        const targetIds = new Set(targets), positions = new Map();
+        for (let index = 0; index < state.visible.length; index++) {
+            const target = state.visible[index].id;
+            if (targetIds.has(target)) positions.set(target, index);
+        }
+        indexes = targets.map(target => positions.get(target)).filter(index => index !== undefined);
+    } else indexes = targets.map(target => state.visible.findIndex(node => node.id === target)).filter(index => index >= 0);
     return {
         ...data, id, frameId: undefined, history: true, format: 2,
         start: indexes.length ? Math.min(...indexes) : change.start,
