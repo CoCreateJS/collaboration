@@ -125,6 +125,12 @@ export function applyOperation(state, change) {
     for (const restore of change.restores || []) cloneTarget(restore.target);
     const deletions = [], restorations = [];
     applyChange(nodes, change, deletions, restorations);
+    if (!change.value.length) {
+        const order = state.order.map(node => nodes.get(node.id));
+        const visible = order.filter(node => !hasDeletions(node.deletedBy));
+        return { nodes, visible, order, text: visible.map(node => node.value).join(''),
+            seenIds: state.seenIds, operations: state.operations };
+    }
     return { ...visibleState(nodes), seenIds: state.seenIds, operations: state.operations };
 }
 
