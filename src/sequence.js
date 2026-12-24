@@ -61,11 +61,9 @@ function visibleState(nodes) {
     }
     for (const [parent, list] of children) children.set(parent, orderBranches(list, parent, nodes));
     const stack = [...(children.get(null) || [])].reverse();
-    const visible = [], order = [], visited = new Set();
+    const visible = [], order = [];
     while (stack.length) {
         const node = stack.pop();
-        if (visited.has(node.id)) continue;
-        visited.add(node.id);
         order.push(node);
         if (!hasDeletions(node.deletedBy)) visible.push(node);
         const descendants = children.get(node.id) || [];
