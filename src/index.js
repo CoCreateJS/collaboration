@@ -21,7 +21,7 @@
 // For details, visit <https://CoCreateJS.com/licenses/> or contact us at sales@CoCreateJS.com.
 
 import { getValueFromObject, ulid, ulidDecode } from '@cocreate/utils';
-import { prepareChange, replaySequence, inverseChange, textDiff, serializeDeletions } from './sequence.js';
+import { prepareChange, replaySequence, applyOperation, inverseChange, textDiff, serializeDeletions } from './sequence.js';
 import { anchorSelection, resolveSelection } from './selection.js';
 import { assignRun, clearRun, reconcileRuns } from './runs.js';
 
@@ -218,8 +218,13 @@ function insertChange(data) {
         if (change.format !== 2) change = prepareChange(object.sequence, change);
         change = assignRun(object, change);
     }
-    const nextLog = [...log, change].sort((a, b) => a.id.localeCompare(b.id));
-    const sequence = replaySequence(nextLog);
+    const append = change.id.localeCompare(log.at(-1)?.id) > 0 && change.format === 2;
+    let sequence = append && applyOperation(object.sequence, change);
+    let nextLog;
+    if (!sequence) {
+        nextLog = [...log, change].sort((a, b) => a.id.localeCompare(b.id));
+        sequence = replaySequence(nextLog);
+    }
     // Validate explicit post-edit selections before committing a text operation.
     if (data.selection !== undefined) {
         try {
@@ -236,8 +241,13 @@ function insertChange(data) {
         }
     }
     if (remote) reconcileRuns(object, sequence.operations.get(change.id) || change, object.sequence, sequence);
+    if (append && !nextLog) {
+        sequence.seenIds.add(change.id);
+        sequence.operations.set(change.id, change);
+    }
     object.changeIds.add(change.id);
-    object.changeLog = nextLog;
+    if (nextLog) object.changeLog = nextLog;
+    else log.push(change);
     object.sequence = sequence;
     object.text = object.sequence.text;
     if (!remote) {
