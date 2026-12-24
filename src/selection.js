@@ -38,9 +38,10 @@ export function resolveSelection(state, selection) {
         if (!offsets) {
             offsets = new Map();
             let offset = 0;
-            for (const node of state.order) {
+            for (let index = 0; index < state.order.length; index++) {
+                const node = state.order[index];
                 offsets.set(node.id, offset);
-                if (!hasDeletions(node.deletedBy)) offset++;
+                if (node.deletedBy == null) offset++;
             }
             selectionOffsets.set(state, offsets);
         }
