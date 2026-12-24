@@ -184,7 +184,7 @@ export function replaySequence(log) {
         }
     }
     const deletions = [], restorations = [];
-    const sorted = log.filter(change => change.type !== 'snapshot').slice().sort((a, b) => a.id.localeCompare(b.id));
+    const sorted = log.filter(change => change.type !== 'snapshot').sort((a, b) => a.id.localeCompare(b.id));
     for (const raw of sorted) {
         if (seen.has(raw.id) || applied.has(raw.id)) continue;
         applied.add(raw.id);

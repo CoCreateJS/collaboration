@@ -599,8 +599,7 @@ async function viewVersion(data) {
         let name = getName(data);
         let object = objects[name];
         let changeLog = object.changeLog;
-        const sortedLog = [...changeLog].sort((a, b) => a.id.localeCompare(b.id));
-        const log = data.version !== undefined ? sortedLog.slice(0, data.version) : sortedLog;
+        const log = data.version !== undefined ? changeLog.slice(0, data.version) : changeLog;
         const string = replaySequence(log).text;
 
         data.value = string;

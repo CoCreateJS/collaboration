@@ -158,6 +158,26 @@ test('a paste added after snapshot restoration can still be undone and redone', 
     await restored.api.redoText(data);assert.equal(await restored.api.getText(data),'AB0123456789CD');
 });
 
+test('version history uses ordered prefixes without mutating the changelog', async () => {
+    const empty=setup();await empty.api.getText(field);
+    const emptyResult=empty.internal.viewVersion({...field});
+    assert.equal(typeof emptyResult.then,'function');
+    assert.equal((await emptyResult).value,'');
+
+    const s=setup();await s.api.getText(field);
+    const insert=(id,start,value)=>({...field,id:String(id).padStart(26,'0'),frameId:'peer',
+        type:'insert',start,length:0,value});
+    s.remote(insert(10,0,'A'));s.remote(insert(30,2,'C'));s.remote(insert(20,1,'B'));
+    assert.equal(await s.api.getText(field),'ABC');
+    const object=s.internal.objects[s.internal.getName(field)],before=structuredClone(object.changeLog);
+    assert.equal((await s.internal.viewVersion({...field,version:1})).value,'A');
+    assert.equal((await s.internal.viewVersion({...field,version:2})).value,'AB');
+    assert.equal((await s.internal.viewVersion({...field})).value,'ABC');
+    s.remote(insert(20,1,'ignored'));
+    assert.equal(JSON.stringify(object.changeLog),JSON.stringify(before));
+    assert.equal((await s.api.getText(field)),'ABC');
+});
+
 test('parallel initial reads share one load and retain remote arrivals during loading', async () => {
     let release;const held=new Promise(resolve=>release=resolve);
     const s=setup({read:request=>request.array==='crdt' ? held : {object:[{content:''}]}});
