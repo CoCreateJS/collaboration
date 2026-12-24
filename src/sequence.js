@@ -102,6 +102,18 @@ export function applyOperation(state, change) {
         const present = markers === restore.deletion || markers instanceof Set && markers.has(restore.deletion);
         if (!present && !state.seenIds.has(restore.deletion)) return;
     }
+    for (let index = 0; index < change.value.length; index++)
+        if (state.nodes.has(tokenId(change.id, index))) return;
+    if (change.value.length && !(change.targets || []).length && !(change.restores || []).length &&
+        (state.order.length ? change.left === state.order.at(-1).id && change.right === null :
+            change.left === null && change.right === null)) {
+        const nodes = new Map(state.nodes), pending = [];
+        applyChange(nodes, change, pending, pending);
+        const inserted = Array.from({ length: change.value.length }, (_, index) =>
+            nodes.get(tokenId(change.id, index)));
+        return { nodes, visible: [...state.visible, ...inserted], order: [...state.order, ...inserted],
+            text: state.text + change.value, seenIds: state.seenIds, operations: state.operations };
+    }
     const nodes = new Map(state.nodes), cloned = new Set();
     const cloneTarget = id => {
         if (cloned.has(id)) return;
@@ -111,8 +123,6 @@ export function applyOperation(state, change) {
     };
     for (const id of change.targets || []) cloneTarget(id);
     for (const restore of change.restores || []) cloneTarget(restore.target);
-    for (let index = 0; index < change.value.length; index++)
-        if (nodes.has(tokenId(change.id, index))) return;
     const deletions = [], restorations = [];
     applyChange(nodes, change, deletions, restorations);
     return { ...visibleState(nodes), seenIds: state.seenIds, operations: state.operations };
