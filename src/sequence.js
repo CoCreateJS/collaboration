@@ -104,6 +104,22 @@ export function applyOperation(state, change) {
     }
     for (let index = 0; index < change.value.length; index++)
         if (state.nodes.has(tokenId(change.id, index))) return;
+    const adjacentVisibleCut = change.value.length && change.right !== null && !(change.targets || []).length &&
+        !(change.restores || []).length && state.order.length === state.visible.length &&
+        Number.isInteger(change.start) && change.start >= 0 && change.start <= state.visible.length &&
+        (change.left === null ? change.start === 0 : state.visible[change.start - 1]?.id === change.left) &&
+        (change.right === null ? change.start === state.visible.length : state.visible[change.start]?.id === change.right);
+    if (adjacentVisibleCut) {
+        const nodes = new Map(state.nodes), pending = [];
+        applyChange(nodes, change, pending, pending);
+        const inserted = Array.from({ length: change.value.length }, (_, index) =>
+            nodes.get(tokenId(change.id, index)));
+        const visible = [...state.visible.slice(0, change.start), ...inserted, ...state.visible.slice(change.start)];
+        const order = [...state.order.slice(0, change.start), ...inserted, ...state.order.slice(change.start)];
+        return { nodes, visible, order,
+            text: state.text.slice(0, change.start) + change.value + state.text.slice(change.start),
+            seenIds: state.seenIds, operations: state.operations };
+    }
     if (change.value.length && !(change.targets || []).length && !(change.restores || []).length &&
         (state.order.length ? change.left === state.order.at(-1).id && change.right === null :
             change.left === null && change.right === null)) {

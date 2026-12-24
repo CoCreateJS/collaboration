@@ -24,7 +24,7 @@ function setup({ read, ids, frame = 'local', client = frame } = {}) {
         window: { CoCreate: { db, socket }, dispatchEvent: event => events.push(event) }
     });
     const source = fs.readFileSync('src/index.js','utf8').replace(/\r\r\n/g,'\n')
-        .replace(/^import .*;\n/gm,'').replace(/export default (.*);/, 'globalThis.api = $1; globalThis.internal = { objects, getName, viewVersion, createSnapshot };');
+        .replace(/^import .*;\n/gm,'').replace(/export default (.*);/, 'globalThis.api = $1; globalThis.internal = { objects, getName, viewVersion, createSnapshot, replaySequence, applyOperation };');
     const sequence = fs.readFileSync('src/sequence.js','utf8').replace(/^export /gm,'');
     const selection = fs.readFileSync('src/selection.js','utf8')
         .replace(/^export /gm,'').replace(/^import .*;\n/gm,'');
@@ -306,6 +306,72 @@ test('consecutive typing references the first operation without generating anoth
     assert.equal(b.runLeft,a.runLeft);assert.equal(b.runRight,a.runRight);
 });
 
+test('adjacent middle insertions match replay and unsafe insertion cases fall back', async () => {
+    const normalize=state=>JSON.stringify({
+        text:state.text,
+        nodes:[...state.nodes.values()].map(node=>[node.id,node.after,node.value,
+            typeof node.deletedBy==='string'?[node.deletedBy]:node.deletedBy?[...node.deletedBy].sort():[]])
+            .sort((a,b)=>a[0].localeCompare(b[0])),
+        order:state.order.map(node=>node.id),visible:state.visible.map(node=>node.id),
+        seen:[...state.seenIds].sort(),operations:[...state.operations.keys()].sort()
+    });
+    const checkReplay=s=>{
+        const object=s.internal.objects[s.internal.getName(field)];
+        assert.equal(normalize(object.sequence),normalize(s.internal.replaySequence(object.changeLog)));
+    };
+    const s=setup();await s.api.getText(field);
+    await s.api.updateText({...field,start:0,value:'abcd',selection:{anchor:2,head:2}});
+    checkReplay(s);
+    await s.api.updateText({...field,start:2,value:'X'});
+    checkReplay(s);
+    await s.api.updateText({...field,start:3,value:'Y'});
+    checkReplay(s);
+    await s.api.updateText({...field,start:4,value:'🙂'});
+    checkReplay(s);
+    await s.api.updateText({...field,start:0,value:'^'});
+    checkReplay(s);
+    await s.api.updateText({...field,start:(await s.api.getText(field)).length,value:'$'});
+    checkReplay(s);
+    await s.api.updateText({...field,start:2,length:2,value:'replace'});
+    checkReplay(s);
+    await s.api.updateText({...field,start:0,length:1,value:''});
+    const beforeTombstoneInsert=await s.api.getText(field);
+    await s.api.updateText({...field,start:1,value:'T'});
+    assert.equal((await s.api.getText(field)),beforeTombstoneInsert.slice(0,1)+'T'+beforeTombstoneInsert.slice(1));
+    checkReplay(s);
+
+    const c=setup();await c.api.updateText({...field,start:0,value:'AB'});
+    const object=c.internal.objects[c.internal.getName(field)],left=object.sequence.visible[0].id,right=object.sequence.visible[1].id;
+    const remote=(id,value,start=1)=>({...field,id:String(id).padStart(26,'0'),format:2,type:'insert',
+        start,length:0,value,left,right,clientId:`peer-${id}`,frameId:`frame-${id}`,targets:[],restores:[]});
+    c.remote(remote(20,'x'));checkReplay(c);
+    c.remote(remote(21,'y'));checkReplay(c);
+    assert.equal(await c.api.getText(field),'AyxB');
+
+    const stale=setup();await stale.api.updateText({...field,start:0,value:'AB'});
+    const staleObject=stale.internal.objects[stale.internal.getName(field)];
+    stale.remote({...field,id:'00000000000000000000000030',format:2,type:'insert',start:0,length:0,value:'x',
+        left:staleObject.sequence.visible[0].id,right:staleObject.sequence.visible[1].id,
+        clientId:'remote',frameId:'remote',targets:[],restores:[]});
+    assert.equal(await stale.api.getText(field),'AxB');checkReplay(stale);
+
+    const collision=setup();await collision.api.updateText({...field,start:0,value:'AB'});
+    const collisionObject=collision.internal.objects[collision.internal.getName(field)];
+    const accepted=normalize(collisionObject.sequence);
+    assert.equal(collision.internal.applyOperation(collisionObject.sequence,{
+        format:2,id:collisionObject.changeLog[0].id,type:'insert',start:1,length:0,value:'x',
+        left:collisionObject.sequence.visible[0].id,right:collisionObject.sequence.visible[1].id,
+        clientId:'remote',runId:'remote',targets:[],restores:[]
+    }),undefined);
+    assert.equal(normalize(collisionObject.sequence),accepted);
+    checkReplay(collision);
+
+    const snapshot=setup();await snapshot.api.updateText({...field,start:0,value:'AB'});
+    await snapshot.internal.createSnapshot(field,2,0);
+    await snapshot.api.updateText({...field,start:1,value:'x'});
+    checkReplay(snapshot);
+});
+
 test('rejected edits preserve accepted typing runs until an operation is accepted', async () => {
     const s=setup();
     await s.api.updateText({...field,start:0,value:'A'});
@@ -497,6 +563,8 @@ test('invalid explicit selection rejects without committing the text', async () 
     const s=setup();
     await assert.rejects(s.api.updateText({...field,start:0,value:'a',selection:{anchor:2,head:0}}),/selection/);
     assert.equal(await s.api.getText(field),'');assert.equal(s.packets.length,0);
+    const object=s.internal.objects[s.internal.getName(field)];
+    assert.equal(JSON.stringify(object.sequence),JSON.stringify(s.internal.replaySequence(object.changeLog)));
 });
 
 test('selection references survive snapshots and undo of deleted neighbors', async () => {
