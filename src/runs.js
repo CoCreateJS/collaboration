@@ -44,8 +44,7 @@ export function reconcileRuns(object, change, previous, current) {
         const run = previous.nodes.get(id)?.runId;
         if (run) boundaryRuns.add(run);
     }
-    const positions = new Map(current.visible.map((node, index) => [node.id, index + 1]));
     for (const [key, run] of object.runs) {
-        if (positions.get(run.last) !== run.nextPosition || boundaryRuns.has(run.id)) object.runs.delete(key);
+        if (current.visible[run.nextPosition - 1]?.id !== run.last || boundaryRuns.has(run.id)) object.runs.delete(key);
     }
 }

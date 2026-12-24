@@ -24,7 +24,7 @@ function setup({ read, ids, frame = 'local', client = frame } = {}) {
         window: { CoCreate: { db, socket }, dispatchEvent: event => events.push(event) }
     });
     const source = fs.readFileSync('src/index.js','utf8').replace(/\r\r\n/g,'\n')
-        .replace(/^import .*;\n/gm,'').replace(/export default (.*);/, 'globalThis.api = $1; globalThis.internal = { objects, getName, viewVersion, createSnapshot, replaySequence, applyOperation, inverseChange };');
+        .replace(/^import .*;\n/gm,'').replace(/export default (.*);/, 'globalThis.api = $1; globalThis.internal = { objects, getName, viewVersion, createSnapshot, replaySequence, applyOperation, inverseChange, reconcileRuns };');
     const sequence = fs.readFileSync('src/sequence.js','utf8').replace(/^export /gm,'');
     const selection = fs.readFileSync('src/selection.js','utf8')
         .replace(/^export /gm,'').replace(/^import .*;\n/gm,'');
@@ -572,6 +572,35 @@ test('an unrelated foreign edit after the run preserves its next-position contra
     await a.api.updateText({...field,start:2,value:'Y'});
     assert.equal(a.packets.at(-1).data.runId,first);
     assert.equal(await a.api.getText(field),'aXYbcZ');
+});
+
+test('run reconciliation directly checks positions and invalidates affected remote runs', () => {
+    const s=setup();
+    const run=(id,last,nextPosition)=>({id,last,nextPosition});
+    const node=(id,runId)=>({id,runId});
+    const check=(runs,visible,change,expected)=>{
+        const object={runs:new Map(runs.map(([key,value])=>[key,value]))};
+        const previous={nodes:new Map(['a:0','a:1','b:0','b:1'].map(id=>[id,node(id,id.startsWith('a:')?'run-a':'run-b')]))};
+        s.internal.reconcileRuns(object,{value:'',...change},previous,{visible});
+        assert.deepEqual([...object.runs.keys()],expected);
+    };
+    const one=[['frame-a',run('run-a','a:1',2)]];
+    check(one,[node('x:0'),node('a:0','run-a'),node('a:1','run-a')],{type:'insert',value:'x',left:null,right:'a:0'},[]);
+    check(one,[node('a:0','run-a'),node('x:0'),node('a:1','run-a')],{type:'insert',value:'x',left:'a:0',right:'a:1'},[]);
+    check(one,[node('a:0','run-a'),node('a:1','run-a'),node('x:0')],{type:'insert',value:'x',left:'a:1',right:null},[]);
+    check(one,[node('a:0','run-a'),node('a:1','run-a'),node('x:0')],{type:'insert',value:'x',left:null,right:null},['frame-a']);
+    check(one,[node('a:0','run-a'),node('a:1','run-a')],{type:'delete',targets:['b:0']},['frame-a']);
+    for(const change of [
+        {type:'delete',targets:['a:0']},
+        {type:'delete',targets:['a:1']},
+        {type:'restore',restores:[{target:'a:1'}]}
+    ]) check(one,[node('a:0','run-a')],change,[]);
+    check(one,[],{type:'insert',value:'🙂',left:null,right:null},[]);
+    const two=[['frame-a',run('run-a','a:1',2)],['frame-b',run('run-b','b:1',5)]];
+    check(two,[node('a:0','run-a'),node('x:0'),node('a:1','run-a'),node('b:0','run-b'),node('b:1','run-b')],
+        {type:'insert',value:'x',left:null,right:null},['frame-b']);
+    check(two,[node('a:0','run-a'),node('a:1','run-a'),node('x:0'),node('b:0','run-b'),node('b:1','run-b')],
+        {type:'insert',value:'x',left:'a:1',right:'b:0'},[]);
 });
 
 test('edits carry the actual backward selection using identities in one packet', async () => {
