@@ -306,6 +306,33 @@ test('consecutive typing references the first operation without generating anoth
     assert.equal(b.runLeft,a.runLeft);assert.equal(b.runRight,a.runRight);
 });
 
+test('rejected edits preserve accepted typing runs until an operation is accepted', async () => {
+    const s=setup();
+    await s.api.updateText({...field,start:0,value:'A'});
+    const object=s.internal.objects[s.internal.getName(field)];
+    const key=JSON.stringify([s.socket.clientId,s.socket.frameId]);
+    const acceptedRun=structuredClone(object.runs.get(key));
+
+    for(let i=0;i<2;i++) {
+        await assert.rejects(s.api.updateText({...field,id:`invalid-insert-${i}`,start:1,value:'X',
+            selection:{anchor:99,head:0}}),{name:'RangeError'});
+        await assert.rejects(s.api.updateText({...field,id:`invalid-delete-${i}`,start:0,length:1,value:'',
+            selection:{anchor:99,head:0}}),{name:'RangeError'});
+        assert.deepEqual({...object.runs.get(key)},acceptedRun);
+        assert.equal(await s.api.getText(field),'A');
+    }
+
+    await s.api.updateText({...field,start:1,value:'B'});
+    assert.equal(s.packets.at(-1).data.runId,acceptedRun.id);
+    assert.equal(s.packets.at(-1).data.runIndex,1);
+
+    await s.api.updateText({...field,start:0,length:1,value:''});
+    assert.equal(object.runs.has(key),false);
+    await s.api.updateText({...field,start:1,value:'C',runEnd:true});
+    assert.equal(object.runs.has(key),false);
+    assert.equal(await s.api.getText(field),'BC');
+});
+
 test('explicit run end, reposition, deletion and whole replacement establish boundaries', async () => {
     const s=setup();await s.api.updateText({...field,start:0,value:'A'});
     const first=s.packets.at(-1).data.runId;

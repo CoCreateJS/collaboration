@@ -1,23 +1,28 @@
 // Run identity reuses the first operation ID. Browser/frame identity comes from
 // Socket Client; no separate actor ID or generated run ID is introduced.
-export function assignRun(object, change) {
-    const key = JSON.stringify([change.clientId, change.frameId]);
-    object.runs ||= new Map();
-    const previous = object.runs.get(key);
+export function assignRun(object, change, key) {
+    const previous = object.runs?.get(key);
     const insertion = !change.history && change.value.length > 0;
-    if (!insertion) { object.runs.delete(key); return change; }
+    if (!insertion) return change;
     const continuing = change.length === 0 && change.runBreak !== true && previous && change.start === previous.nextPosition && change.left === previous.last;
     const runId = continuing ? previous.id : change.id;
     const runIndex = continuing ? previous.index + 1 : 0;
     const runLeft = continuing ? previous.left : change.left;
     const runRight = continuing ? previous.right : change.right;
-    if (change.runEnd === true) object.runs.delete(key);
-    else object.runs.set(key, {
-        id: runId, index: runIndex, left: runLeft, right: runRight,
+    return { ...change, runVersion: 1, runId, runIndex, runLeft, runRight };
+}
+
+export function commitRun(object, change, key) {
+    object.runs ||= new Map();
+    if (change.history || !change.value.length || change.runEnd === true) {
+        object.runs.delete(key);
+        return;
+    }
+    object.runs.set(key, {
+        id: change.runId, index: change.runIndex, left: change.runLeft, right: change.runRight,
         last: `${change.id}:${change.value.length - 1}`,
         nextPosition: change.start + change.value.length
     });
-    return { ...change, runVersion: 1, runId, runIndex, runLeft, runRight };
 }
 
 export function clearRun(object, clientId, frameId) {

@@ -23,7 +23,7 @@
 import { getValueFromObject, ulid, ulidDecode } from '@cocreate/utils';
 import { prepareChange, replaySequence, applyOperation, inverseChange, textDiff, serializeDeletions } from './sequence.js';
 import { anchorSelection, resolveSelection } from './selection.js';
-import { assignRun, clearRun, reconcileRuns } from './runs.js';
+import { assignRun, clearRun, commitRun, reconcileRuns } from './runs.js';
 
 /**
  * @typedef {Object} CRDTData
@@ -214,9 +214,11 @@ function insertChange(data) {
         return false;
     }
     const before = object.text || '';
+    let runKey;
     if (!remote) {
         if (change.format !== 2) change = prepareChange(object.sequence, change);
-        change = assignRun(object, change);
+        runKey = JSON.stringify([change.clientId, change.frameId]);
+        change = assignRun(object, change, runKey);
     }
     const append = change.id.localeCompare(log.at(-1)?.id) > 0 && change.format === 2;
     let sequence = append && applyOperation(object.sequence, change);
@@ -240,6 +242,7 @@ function insertChange(data) {
             delete change.selectionClock;
         }
     }
+    if (!remote) commitRun(object, change, runKey);
     if (remote) reconcileRuns(object, sequence.operations.get(change.id) || change, object.sequence, sequence);
     if (append && !nextLog) {
         sequence.seenIds.add(change.id);
