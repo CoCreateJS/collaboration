@@ -36,16 +36,11 @@ function mark(doc, root, rect, color, caret = false, name = "") {
     root.append(node);
 }
 function draw(record) {
-    const { element, root, positions } = record;
+    const { element, root } = record;
     root.replaceChildren();
     if (!element.isConnected || element.getAttribute("collaboration") !== "true" ||
         element.getAttribute("cursors") === "false") return;
-    const snapshot = record.getSelections?.();
-    if (snapshot) {
-        positions.clear();
-        for (const entry of snapshot)
-            if (entry.socketId && entry.resolved) positions.set(sender(entry), entry);
-    }
+    const positions = record.getSelections?.() || record.positions?.values() || [];
     const doc = element.ownerDocument, field = element.getBoundingClientRect();
     const viewport = { left: 0, top: 0, right: doc.documentElement.clientWidth,
         bottom: doc.documentElement.clientHeight };
@@ -61,7 +56,8 @@ function draw(record) {
             clip.top = Math.max(clip.top, bounds.top); clip.bottom = Math.min(clip.bottom, bounds.bottom);
         }
     }
-    for (const data of positions.values()) {
+    for (const data of positions) {
+        if (!data.socketId || !data.resolved) continue;
         try {
             const resolved = record.resolve(data.resolved);
             const geometry = getSelectionRects(
@@ -97,7 +93,10 @@ export function attachEditorCursors(element, data, getRange, resolve = value => 
     overlay.style.cssText = "all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647;";
     const root = overlay.attachShadow({ mode: "closed" });
     doc.documentElement.append(overlay);
-    const record = { element, data, root, getRange, resolve, getSelections, positions: new Map(), pending: null };
+    const record = {
+        element, data, root, getRange, resolve, getSelections,
+        positions: getSelections ? null : new Map(), pending: null
+    };
     const refresh = () => {
         if (record.pending !== null) return;
         record.pending = view.requestAnimationFrame(() => {
@@ -167,9 +166,11 @@ window.addEventListener("cocreate-crdt-selection", ({ detail }) => {
     if (localFrame && detail.frameId === localFrame) return;
     for (const record of editors) {
         if (!sameField(record.data, detail)) continue;
-        const id = sender(detail);
-        if (detail.selection === null || !detail.resolved) record.positions.delete(id);
-        else record.positions.set(id, detail);
+        if (record.positions) {
+            const id = sender(detail);
+            if (detail.selection === null || !detail.resolved) record.positions.delete(id);
+            else record.positions.set(id, detail);
+        }
         record.refresh();
     }
 });

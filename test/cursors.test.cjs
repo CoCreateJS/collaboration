@@ -260,6 +260,59 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             const repeatedTransitionsSingleOverlay = document.querySelectorAll("[data-editor-cursors]").length === 5 &&
                 markerCount(disabledInitRoot) === 1;
 
+            // Snapshot-backed attachments render directly without allocating or
+            // mutating the event-fed fallback Map. Callers without a snapshot keep it.
+            const NativeMap = window.Map;
+            const nativeSet = NativeMap.prototype.set;
+            const nativeClear = NativeMap.prototype.clear;
+            const nativeDelete = NativeMap.prototype.delete;
+            const mapMetrics = { allocations: 0, sets: 0, clears: 0, deletes: 0 };
+            NativeMap.prototype.set = function (...args) { mapMetrics.sets++; return nativeSet.apply(this, args); };
+            NativeMap.prototype.clear = function (...args) { mapMetrics.clears++; return nativeClear.apply(this, args); };
+            NativeMap.prototype.delete = function (...args) { mapMetrics.deletes++; return nativeDelete.apply(this, args); };
+            window.Map = class extends NativeMap {
+                constructor(...args) { super(...args); mapMetrics.allocations++; }
+            };
+            const snapshotMapHost = makeHost("host-snapshot-map");
+            const snapshotMapEntry = selection("snapshot-map", "snapshot-peer", "remote-snapshot", 2, 2);
+            const snapshotMapBefore = { ...mapMetrics };
+            const snapshotMapInstance = attach(snapshotMapHost.host, field("snapshot-map"), getRange,
+                value => value, () => [snapshotMapEntry]);
+            await frame();
+            event(snapshotMapEntry);
+            await frame();
+            const snapshotMapOperations = Object.fromEntries(Object.keys(mapMetrics).map(key =>
+                [key, mapMetrics[key] - snapshotMapBefore[key]]));
+            snapshotMapInstance.destroy();
+            snapshotMapHost.clip.remove();
+
+            const fallbackHost = makeHost("host-event-fallback");
+            const fallbackMapBefore = { ...mapMetrics };
+            const fallbackInstance = attach(fallbackHost.host, field("event-fallback"), getRange);
+            await frame();
+            const fallbackMapAfterAttach = { ...mapMetrics };
+            event(selection("event-fallback", "fallback-peer", "remote-fallback", 2, 2));
+            await frame();
+            const fallbackMapOperations = {
+                allocations: fallbackMapAfterAttach.allocations - fallbackMapBefore.allocations,
+                sets: mapMetrics.sets - fallbackMapAfterAttach.sets,
+                clears: mapMetrics.clears - fallbackMapAfterAttach.clears,
+                deletes: mapMetrics.deletes - fallbackMapAfterAttach.deletes
+            };
+            const fallbackRendered = markerCount(last(roots)) > 0;
+            fallbackInstance.destroy();
+            fallbackHost.clip.remove();
+            window.Map = NativeMap;
+            NativeMap.prototype.set = nativeSet;
+            NativeMap.prototype.clear = nativeClear;
+            NativeMap.prototype.delete = nativeDelete;
+            const snapshotAvoidedPositionsMap = snapshotMapOperations.allocations === 0 &&
+                snapshotMapOperations.sets === 0 && snapshotMapOperations.clears === 0 &&
+                snapshotMapOperations.deletes === 0;
+            const fallbackRetainedEventMap = fallbackMapOperations.allocations === 1 &&
+                fallbackMapOperations.sets === 1 && fallbackMapOperations.clears === 0 &&
+                fallbackMapOperations.deletes === 0 && fallbackRendered;
+
             // Verify iframe geometry and the parent-propagated scroll event path.
             const iframe = document.createElement("iframe");
             iframe.style.cssText = "position:fixed;left:180px;top:20px;width:180px;height:60px";
@@ -422,6 +475,7 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
                 scrollResizeRefreshed, disconnectedNotRendered, reconnectedRendered,
                 repeatedInitSingleOverlay, disabledInitHidden, enabledWithoutSelectionEvent,
                 disabledTransitionCleared, removedAttributeRestored, repeatedTransitionsSingleOverlay,
+                snapshotAvoidedPositionsMap, fallbackRetainedEventMap,
                 iframeRendered, iframeScrollRefreshed,
                 iframeRenderedAfterReplacement, nestedIframePresent, iframeRuntimeAbsent,
                 replacementWindowResizeRefreshed, repeatedLoadCoalesced,
