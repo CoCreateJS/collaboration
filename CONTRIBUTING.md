@@ -1,19 +1,19 @@
-# Contributing to CoCreate-crdt
+# Contributing to CoCreate Collaboration
 
-This project is work of [many contributors](https://github.com/CoCreateJS/crdt/graphs/contributors).
-You're encouraged to submit [pull requests](https://github.com/CoCreateJS/crdt/pulls),
-[propose features and discuss issues](https://github.com/CoCreateJS/crdt/issues).
+This project is work of [many contributors](https://github.com/CoCreateJS/collaboration/graphs/contributors).
+You're encouraged to submit [pull requests](https://github.com/CoCreateJS/collaboration/pulls),
+[propose features and discuss issues](https://github.com/CoCreateJS/collaboration/issues).
 
 In the examples below, substitute your Github username for `contributor` in URLs.
 
 ## Fork the Project
 
-Fork the [project on Github](https://github.com/CoCreateJS/crdt) and check out your copy.
+Fork the [project on Github](https://github.com/CoCreateJS/collaboration) and check out your copy.
 
 ```
-git crdt https://github.com/contributor/CoCreate-crdt.git
-cd CoCreate-crdt
-git remote add upstream https://github.com/CoCreateJS/crdt.git
+git clone https://github.com/contributor/collaboration.git
+cd collaboration
+git remote add upstream https://github.com/CoCreateJS/collaboration.git
 ```
 
 ## Create a Topic Branch
@@ -75,7 +75,7 @@ git push origin my-feature-branch
 
 ## Make a Pull Request
 
-Go to [https://github.com/CoCreateJS/crdt](https://github.com/CoCreateJS/crdt) and select your feature branch.
+Go to [https://github.com/CoCreateJS/collaboration](https://github.com/CoCreateJS/collaboration) and select your feature branch.
 Click the 'Pull Request' button and fill out the form. Pull requests are usually reviewed within a few days.
 
 ## Rebase
@@ -94,4 +94,4 @@ It's likely that your change will not be merged and that the nitpicky maintainer
 
 ## Thank You
 
-Please do know that we really appreciate and value your time and work. We love you, really.
+Please do know that we really appreciate and value your time and work. We love you, really.

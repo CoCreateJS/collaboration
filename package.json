@@ -1,7 +1,7 @@
 {
-  "name": "@cocreate/crdt",
+  "name": "@cocreate/collaboration",
   "version": "3.0.2",
-  "description": "JavaScript collaborative text editing primitives using CRDT sequence operations, with change history, selection mapping, undo and redo, and real-time socket synchronization.",
+  "description": "Collaborative editing with CRDT text synchronization, selection mapping, undo and redo, and collaborator cursor rendering.",
   "author": "CoCreate LLC",
   "license": "AGPL-3.0",
   "publishConfig": {
@@ -15,12 +15,12 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/CoCreateJS/crdt.git"
+    "url": "git+https://github.com/CoCreateJS/collaboration.git"
   },
   "bugs": {
-    "url": "https://github.com/CoCreateJS/crdt/issues"
+    "url": "https://github.com/CoCreateJS/collaboration/issues"
   },
-  "homepage": "https://CoCreateJS.com/docs/crdt",
+  "homepage": "https://CoCreateJS.com/docs/collaboration",
   "funding": {
     "type": "GitHub Sponsors ❤",
     "url": "https://github.com/sponsors/CoCreateJS"
@@ -36,6 +36,8 @@
     "javascript",
     "browser",
     "crdt",
+    "cursors",
+    "collaborator-cursors",
     "collaborative",
     "realtime",
     "text-editing",

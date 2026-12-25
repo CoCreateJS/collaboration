@@ -38,6 +38,6 @@ jobs:
                   distributionId: "${{ secrets.DISTRIBUTION_ID }}"
                   bucket: testcrudbucket
                   source: ./dist
-                  destination: /crdt/latest
+                  destination: /collaboration/latest
                   acl: public-read
                   invalidations: ${{ github.event.inputs.invalidations }}

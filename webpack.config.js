@@ -7,13 +7,13 @@ module.exports = async (env, argv) => {
 	const isProduction = argv && argv.mode === "production";
 	const config = {
 		entry: {
-			"CoCreate-crdt": "./src/index.js"
+			"CoCreate-collaboration": "./src/index.js"
 		},
 		output: {
 			path: path.resolve(__dirname, "dist"),
 			filename: isProduction ? "[name].min.js" : "[name].js",
 			libraryExport: "default",
-			library: ["CoCreate", "crdt"],
+			library: ["CoCreate", "collaboration"],
 			clean: true
 		},
 		plugins: [

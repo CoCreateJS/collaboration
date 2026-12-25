@@ -7,13 +7,13 @@ module.exports = {
             "array": "files",
             "object": {
                 "name": "index.html",
-                "path": "/docs/crdt",
-                "pathname": "/docs/crdt/index.html",
+                "path": "/docs/collaboration",
+                "pathname": "/docs/collaboration/index.html",
                 "src": "{{./docs/index.html}}",
                 "host": [
                     "*"
                 ],
-                "directory": "crdt",
+                "directory": "collaboration",
                 "content-type": "{{content-type}}",
                 "public": "true"
             }

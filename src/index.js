@@ -723,8 +723,8 @@ export { attachEditorCursors };
 export default { getText, updateText, replaceText, undoText, redoText, updateSelection, getSelection, getSelections, endRun, attachEditorCursors };
 
 /**
- * CoCreate crdt
+ * CoCreate Collaboration
  *
- * @module crdt
+ * @module collaboration
  * @environment client
  */
