@@ -37,10 +37,13 @@ function mark(doc, root, rect, color, caret = false, name = "") {
 }
 function draw(record) {
     const { element, root } = record;
+    const snapshot = record.pendingSelections;
+    record.pendingSelections = null;
     root.replaceChildren();
     if (!element.isConnected || element.getAttribute("collaboration") !== "true" ||
         element.getAttribute("cursors") === "false") return;
-    const positions = record.getSelections?.() || record.positions?.values() || [];
+    const positions = snapshot !== null ? snapshot :
+        record.getSelections?.() || record.positions?.values() || [];
     const doc = element.ownerDocument, field = element.getBoundingClientRect();
     const viewport = { left: 0, top: 0, right: doc.documentElement.clientWidth,
         bottom: doc.documentElement.clientHeight };
@@ -95,16 +98,22 @@ export function attachEditorCursors(element, data, getRange, resolve = value => 
     doc.documentElement.append(overlay);
     const record = {
         element, data, root, getRange, resolve, getSelections,
-        positions: getSelections ? null : new Map(), pending: null
+        positions: getSelections ? null : new Map(), pending: null, pendingSelections: null
     };
-    const refresh = () => {
+    const schedule = () => {
         if (record.pending !== null) return;
         record.pending = view.requestAnimationFrame(() => {
             record.pending = null;
             draw(record);
         });
     };
+    const refresh = () => {
+        // Non-publication refreshes must read the current authoritative snapshot.
+        record.pendingSelections = null;
+        schedule();
+    };
     record.refresh = refresh;
+    record.schedule = schedule;
     editors.add(record);
     let innerView;
     const watchDocument = () => {
@@ -131,6 +140,7 @@ export function attachEditorCursors(element, data, getRange, resolve = value => 
     watchDocument();
     const destroy = () => {
         editors.delete(record);
+        record.pendingSelections = null;
         if (record.pending !== null) view.cancelAnimationFrame(record.pending);
         resize.disconnect(); attributes.disconnect();
         doc.removeEventListener("scroll", refresh, true);
@@ -160,17 +170,24 @@ window.addEventListener("cocreate-editor-cursor-remove", ({ detail }) => {
     editorCursors.delete(element);
 });
 
+export function publishCursorSelections(data, selections) {
+    for (const record of editors) {
+        if (!record.getSelections || !sameField(record.data, data)) continue;
+        record.pendingSelections = selections;
+        record.schedule();
+    }
+}
+
 window.addEventListener("cocreate-crdt-selection", ({ detail }) => {
     if (!detail?.socketId) return;
     const localFrame = window.CoCreate?.socket?.frameId;
     if (localFrame && detail.frameId === localFrame) return;
     for (const record of editors) {
+        if (!record.positions) continue;
         if (!sameField(record.data, detail)) continue;
-        if (record.positions) {
-            const id = sender(detail);
-            if (detail.selection === null || !detail.resolved) record.positions.delete(id);
-            else record.positions.set(id, detail);
-        }
+        const id = sender(detail);
+        if (detail.selection === null || !detail.resolved) record.positions.delete(id);
+        else record.positions.set(id, detail);
         record.refresh();
     }
 });

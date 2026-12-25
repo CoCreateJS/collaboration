@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const field = { array: 'notes', object: 'record', key: 'content', read: 'false', realtime: true };
 function setup({ read, ids, frame = 'local', client = frame } = {}) {
     let counter = 0;
-    const events = [], packets = [], requests = [], listeners = {};
+    const events = [], packets = [], requests = [], listeners = {}, cursorPublications = [], publicationTrace = [];
     const socket = { clientId: client, frameId: frame,
         listen: (name, fn) => listeners[name] = fn,
         send: packet => packets.push(structuredClone(packet)) };
@@ -22,7 +22,14 @@ function setup({ read, ids, frame = 'local', client = frame } = {}) {
         crypto: require('node:crypto').webcrypto, TextEncoder,
         CustomEvent: class { constructor(name, options) { this.type=name; this.detail=options.detail; } },
         attachEditorCursors() {},
-        window: { CoCreate: { db, socket }, dispatchEvent: event => events.push(event) }
+        publishCursorSelections: (data, selections) => {
+            cursorPublications.push({ data, selections });
+            publicationTrace.push('cursor');
+        },
+        window: { CoCreate: { db, socket }, dispatchEvent: event => {
+            events.push(event);
+            publicationTrace.push(event.type);
+        } }
     });
     const source = fs.readFileSync('src/index.js','utf8').replace(/\r\r\n/g,'\n')
         .replace(/^import .*;\n/gm,'').replace(/^export \{ attachEditorCursors \};\n/gm, '')
@@ -33,8 +40,27 @@ function setup({ read, ids, frame = 'local', client = frame } = {}) {
     const runs = fs.readFileSync('src/runs.js','utf8').replace(/^export /gm,'');
     vm.runInContext(sequence + '\n' + selection + '\n' + runs + '\n' + source,context);
     return { api: context.api, internal: context.internal, events, packets, requests, socket,
+        cursorPublications, publicationTrace,
         remote: (data, socketId) => listeners.crdt({ data: structuredClone(data), socketId }) };
 }
+
+test('field cursor notification reuses resolved details before unchanged public events', async () => {
+    const s = setup();
+    await s.api.updateText({ ...field, start: 0, value: 'abcd', selection: { anchor: 3, head: 1 } });
+
+    assert.equal(s.cursorPublications.length, 1);
+    assert.deepEqual({ array: s.cursorPublications[0].data.array,
+        object: s.cursorPublications[0].data.object, key: s.cursorPublications[0].data.key },
+    { array: field.array, object: field.object, key: field.key });
+    assert.equal(s.cursorPublications[0].selections.length, 1);
+    assert.deepEqual({ ...s.cursorPublications[0].selections[0].resolved },
+        { anchor: 3, head: 1, start: 1, end: 3 });
+    assert.deepEqual(s.publicationTrace.slice(-2), ['cursor', 'cocreate-crdt-selection']);
+    assert.equal(s.events.filter(event => event.type === 'cocreate-crdt-selection').length, 1);
+    const publicSelection = s.events.find(event => event.type === 'cocreate-crdt-selection').detail;
+    assert.deepEqual({ ...publicSelection.resolved },
+        { anchor: 3, head: 1, start: 1, end: 3 });
+});
 
 test('read=false initializes and preserves empty text after deleting all content', async () => {
     const s=setup(); assert.equal(await s.api.getText(field),'');

@@ -24,7 +24,7 @@ import { getValueFromObject, ulid, ulidDecode } from '@cocreate/utils';
 import { prepareChange, replaySequence, applyOperation, inverseChange, textDiff, serializeDeletions } from './sequence.js';
 import { anchorSelection, resolveSelection } from './selection.js';
 import { assignRun, clearRun, commitRun, reconcileRuns } from './runs.js';
-import { attachEditorCursors } from './cursors.js';
+import { attachEditorCursors, publishCursorSelections } from './cursors.js';
 
 /**
  * @typedef {Object} CRDTData
@@ -287,7 +287,7 @@ function insertChange(data) {
         rememberSelection(object, payload);
     }
     if (!remote && isRealtime(data)) broadcastChange(payload);
-    if (remote || isRealtime(data)) publishSelections(object);
+    if (remote || isRealtime(data)) publishSelections(data, object);
     if (!remote && isRealtime(data) && data.save !== 'false') persistChange(data, change);
     return true;
 }
@@ -387,7 +387,7 @@ function receiveChange(data) {
     if (data.type === 'selection') {
         const object = objects[getName(data)];
         if (object?.sequence) {
-            if (rememberSelection(object, data)) publishSelections(object);
+            if (rememberSelection(object, data)) publishSelections(data, object);
         }
     } else insertChange(data);
 }
@@ -446,8 +446,12 @@ function getSelection(data) {
     return entry ? resolveSelection(object.sequence, entry.selection) : undefined;
 }
 
-function publishSelections(object) {
-    for (const detail of selectionDetails(object)) {
+function publishSelections(data, object) {
+    const details = selectionDetails(object);
+    // Give snapshot-backed cursor attachments one field-level notification before
+    // public listeners run, so a reentrant newer publication cannot be overwritten.
+    publishCursorSelections(data, details);
+    for (const detail of details) {
         window.dispatchEvent(new CustomEvent('cocreate-crdt-selection', {
             detail
         }));
@@ -476,7 +480,7 @@ async function updateSelection(data) {
     rememberSelection(object, payload);
     if (isRealtime(data)) {
         broadcastChange(payload);
-        publishSelections(object);
+        publishSelections(data, object);
     }
 }
 

@@ -97,7 +97,14 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             const attach = moduleApi.attachEditorCursors || api.attachEditorCursors;
             if (typeof attach !== "function") throw new Error("bundle did not expose attachEditorCursors");
             window.CoCreate ||= {};
-            window.CoCreate.socket = { frameId: "local-frame" };
+            let receiveCollaborativeChange;
+            window.CoCreate.db = { execute: async () => ({ object: [] }) };
+            window.CoCreate.socket = {
+                clientId: "local-client", frameId: "local-frame",
+                listen: (name, callback) => { if (name === "crdt") receiveCollaborativeChange = callback; },
+                send() {}
+            };
+            document.dispatchEvent(new Event("socketLoaded"));
 
             const makeHost = (id, text = "one two three four five six seven eight") => {
                 const clip = document.createElement("div");
@@ -134,6 +141,72 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             });
             const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
             const markerCount = root => root.children.length;
+
+            // Real Collaboration publications notify each matching snapshot-backed
+            // attachment once, while public participant events retain their contract.
+            const liveField = { array: "docs", object: "live", key: "body",
+                scope: "cursor-refresh-test", realtime: true, save: "false", crud: "false" };
+            await moduleApi.updateText({ ...liveField, start: 0, value: "one two three four five six seven eight" });
+            const liveHostA = makeHost("host-live-a"), liveHostB = makeHost("host-live-b");
+            let liveSnapshotReads = 0;
+            const readLiveSelections = () => { liveSnapshotReads++; return moduleApi.getSelections(liveField); };
+            const liveA = attach(liveHostA.host, liveField, getRange, value => value, readLiveSelections);
+            const liveRootA = last(roots);
+            const liveB = attach(liveHostB.host, liveField, getRange, value => value, readLiveSelections);
+            const liveRootB = last(roots);
+            await frame();
+            liveSnapshotReads = 0;
+            let livePublicEvents = 0, reentered = false;
+            const reentrantListener = ({ detail }) => {
+                if (detail.clientId !== "remote-peer") return;
+                livePublicEvents++;
+                if (reentered) return;
+                reentered = true;
+                receiveCollaborativeChange({ socketId: "remote-socket", data: {
+                    ...liveField, type: "selection", clientId: "remote-peer", frameId: "remote-frame",
+                    selectionClock: 2, selection: { anchor: 5, head: 5 },
+                    presence: { userName: "newest-publication", color: "rgb(10, 20, 30)" }
+                }});
+            };
+            window.addEventListener("cocreate-crdt-selection", reentrantListener);
+            receiveCollaborativeChange({ socketId: "remote-socket", data: {
+                ...liveField, type: "selection", clientId: "remote-peer", frameId: "remote-frame",
+                selectionClock: 1, selection: { anchor: 1, head: 1 },
+                presence: { userName: "older-publication", color: "rgb(30, 40, 50)" }
+            }});
+            receiveCollaborativeChange({ socketId: "other-socket", data: {
+                ...liveField, type: "selection", clientId: "other-peer", frameId: "other-frame",
+                selectionClock: 1, selection: { anchor: 3, head: 3 },
+                presence: { userName: "other-peer", color: "rgb(60, 70, 80)" }
+            }});
+            await moduleApi.updateText({ ...liveField, start: 0, value: "!" });
+            await frame();
+            window.removeEventListener("cocreate-crdt-selection", reentrantListener);
+            const liveResolved = moduleApi.getSelections(liveField);
+            const fieldRefreshLatestSnapshot = livePublicEvents === 4 && liveSnapshotReads === 0 &&
+                liveRootA.children.length === 2 && liveRootB.children.length === 2 &&
+                liveRootA.children[0]?.querySelector("span")?.textContent === "newest-publication" &&
+                liveRootB.children[0]?.querySelector("span")?.textContent === "newest-publication" &&
+                liveResolved.find(data => data.clientId === "remote-peer")?.resolved.anchor === 6;
+            liveA.refresh();
+            await frame();
+            const nonPublicationUsesCurrentSnapshot = liveSnapshotReads === 1 &&
+                liveRootA.children[0]?.querySelector("span")?.textContent === "newest-publication";
+            receiveCollaborativeChange({ socketId: "remote-socket", data: {
+                ...liveField, type: "selection", clientId: "remote-peer", frameId: "remote-frame",
+                selectionClock: 3, selection: null,
+                presence: { userName: "newest-publication", color: "rgb(10, 20, 30)" }
+            }});
+            await frame();
+            const fieldRefreshClearSnapshot = liveRootA.children.length === 1 && liveRootB.children.length === 1;
+            receiveCollaborativeChange({ socketId: "other-socket", data: {
+                ...liveField, type: "selection", clientId: "other-peer", frameId: "other-frame",
+                selectionClock: 2, selection: null,
+                presence: { userName: "other-peer", color: "rgb(60, 70, 80)" }
+            }});
+            await frame();
+            const allFieldSelectionsCleared = liveRootA.children.length === 0 && liveRootB.children.length === 0;
+            liveA.destroy(); liveB.destroy(); liveHostA.clip.remove(); liveHostB.clip.remove();
 
             // Import-time handshake and direct public API lifecycle.
             const importRequestDispatched = requests.length === 1;
@@ -476,6 +549,8 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
                 repeatedInitSingleOverlay, disabledInitHidden, enabledWithoutSelectionEvent,
                 disabledTransitionCleared, removedAttributeRestored, repeatedTransitionsSingleOverlay,
                 snapshotAvoidedPositionsMap, fallbackRetainedEventMap,
+                fieldRefreshLatestSnapshot, nonPublicationUsesCurrentSnapshot,
+                fieldRefreshClearSnapshot, allFieldSelectionsCleared,
                 iframeRendered, iframeScrollRefreshed,
                 iframeRenderedAfterReplacement, nestedIframePresent, iframeRuntimeAbsent,
                 replacementWindowResizeRefreshed, repeatedLoadCoalesced,

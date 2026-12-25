@@ -37,6 +37,7 @@ function setup({ frame = "local", client = frame } = {}) {
             constructor(name, options) { this.type = name; this.detail = options.detail; }
         },
         attachEditorCursors() {},
+        publishCursorSelections() {},
         window: { CoCreate: { db, socket }, dispatchEvent: event => events.push(event) }
     });
     const source = fs.readFileSync(path.join(__dirname, "../src/index.js"), "utf8")
