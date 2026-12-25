@@ -458,20 +458,6 @@ function attachEditorCursors(element, data, getRange) {
     return attachCursorOverlay(element, data, getRange, () => getSelections(data));
 }
 
-const editorCursors = new WeakMap();
-window.addEventListener("cocreate-editor-cursor-init", ({ detail }) => {
-    const { element, data, getRange } = detail || {};
-    if (!element || !data || typeof getRange !== "function") return;
-    editorCursors.get(element)?.destroy();
-    editorCursors.set(element, attachEditorCursors(element, data, getRange));
-});
-window.addEventListener("cocreate-editor-cursor-remove", ({ detail }) => {
-    const element = detail?.element;
-    editorCursors.get(element)?.destroy();
-    editorCursors.delete(element);
-});
-window.dispatchEvent(new Event("cocreate-editor-cursor-request"));
-
 function publishSelections(data, object) {
     const details = selectionDetails(object);
     // Give snapshot-backed cursor attachments one field-level notification before

@@ -36,10 +36,9 @@ function setup({ frame = "local", client = frame } = {}) {
         CustomEvent: class {
             constructor(name, options) { this.type = name; this.detail = options.detail; }
         },
-        Event: class { constructor(type) { this.type = type; } },
         attachCursorOverlay() {},
         publishCursorSelections() {},
-        window: { CoCreate: { db, socket }, addEventListener() {},
+        window: { CoCreate: { db, socket },
             dispatchEvent: event => events.push(event) }
     });
     const source = fs.readFileSync(path.join(__dirname, "../src/index.js"), "utf8")
@@ -129,18 +128,21 @@ test("current Editor selection APIs preserve rich anchor direction and expose na
 test("CRDT publishes field identity, collaborator presence, and resolved selections for Cursors", async () => {
     const previousWindow = globalThis.window;
     const cursorListeners = new Map();
+    const dispatches = [];
     globalThis.window = {
         CoCreate: { socket: { listen() {} } },
         addEventListener: (name, listener) => cursorListeners.set(name, listener),
-        dispatchEvent: () => true
+        dispatchEvent: event => { dispatches.push(event); return true; }
     };
     try {
         const crdt = await import(`${pathToFileURL(crdtEntry).href}?cl031`);
         assert.equal(typeof crdt.attachEditorCursors, "function");
         assert.equal(crdt.default.attachEditorCursors, crdt.attachEditorCursors);
         assert.equal(cursorListeners.has("cocreate-crdt-selection"), false);
-        assert.equal(cursorListeners.has("cocreate-editor-cursor-init"), true);
-        assert.equal(cursorListeners.has("cocreate-editor-cursor-remove"), true);
+        assert.equal(cursorListeners.has("cocreate-editor-cursor-init"), false);
+        assert.equal(cursorListeners.has("cocreate-editor-cursor-remove"), false);
+        assert.equal(cursorListeners.has("cocreate-editor-cursor-request"), false);
+        assert.equal(dispatches.some(event => event.type === "cocreate-editor-cursor-request"), false);
     } finally {
         if (previousWindow === undefined) delete globalThis.window;
         else globalThis.window = previousWindow;

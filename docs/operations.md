@@ -147,6 +147,10 @@ former HTML-string position APIs.
 field. Collaboration reads the field's current resolved selections internally;
 the caller supplies only the mode-specific source-offset-to-DOM-Range function.
 The returned handle provides `refresh()` and `destroy()` methods.
+Cursor lifecycle events `cocreate-editor-cursor-init`,
+`cocreate-editor-cursor-remove`, and `cocreate-editor-cursor-request` are retired.
+Attach directly with `attachEditorCursors()` and call the returned handle's
+`destroy()` method when the owning Editor binding ends.
 
 For loaded fields, `updateSelection` anchors and caches the selection synchronously
 before returning its Promise. `crdt.getSelection({array, object, key})` synchronously

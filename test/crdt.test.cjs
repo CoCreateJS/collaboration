@@ -21,14 +21,12 @@ function setup({ read, ids, frame = 'local', client = frame } = {}) {
         localStorage: { getItem: () => 'user' }, console,
         crypto: require('node:crypto').webcrypto, TextEncoder,
         CustomEvent: class { constructor(name, options) { this.type=name; this.detail=options.detail; } },
-        Event: class { constructor(type) { this.type = type; } },
         attachCursorOverlay() {},
         publishCursorSelections: (data, selections) => {
             cursorPublications.push({ data, selections });
             publicationTrace.push('cursor');
         },
-        window: { CoCreate: { db, socket }, addEventListener() {}, dispatchEvent: event => {
-            if (event.type === 'cocreate-editor-cursor-request') return true;
+        window: { CoCreate: { db, socket }, dispatchEvent: event => {
             events.push(event);
             publicationTrace.push(event.type);
         } }

@@ -53,7 +53,7 @@ async function buildBrowserBundle(outputPath) {
     }
 }
 
-test("browser cursor rendering, selection events, clipping, and lifecycle", async t => {
+test("browser cursor rendering, authoritative selections, clipping, and lifecycle", async t => {
     const outputPath = fs.mkdtempSync(path.join(os.tmpdir(), "cursors-tests-"));
     let browser;
     let server;
@@ -87,9 +87,12 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             const requests = [];
             window.addEventListener("cocreate-editor-cursor-request", () => requests.push(true));
             const nativeWindowAdd = window.addEventListener.bind(window);
-            let selectionListenerAdds = 0;
+            const retiredEvents = new Set(["cocreate-editor-cursor-init", "cocreate-editor-cursor-remove",
+                "cocreate-editor-cursor-request"]);
+            let selectionListenerAdds = 0, lifecycleListenerAdds = 0;
             window.addEventListener = (type, ...args) => {
                 if (type === "cocreate-crdt-selection") selectionListenerAdds++;
+                if (retiredEvents.has(type)) lifecycleListenerAdds++;
                 return nativeWindowAdd(type, ...args);
             };
             await new Promise((resolve, reject) => {
@@ -100,6 +103,7 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
                 document.head.append(script);
             });
             const cursorSelectionListenerAdds = selectionListenerAdds;
+            const cursorLifecycleListenerAdds = lifecycleListenerAdds;
             window.addEventListener = nativeWindowAdd;
             const api = window.CursorsTestBundle;
             const moduleApi = api.default || api;
@@ -337,25 +341,22 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             await frame();
             const reconnectedRendered = markerCount(rootA) > 0;
 
-            // Init replacement and remove events own exactly one overlay per element.
-            const d = makeHost("host-init");
-            const initDetail = { element: d.host, data: field("init"), getRange };
-            window.dispatchEvent(new CustomEvent("cocreate-editor-cursor-init", { detail: initDetail }));
-            const firstInitRoot = last(roots);
-            window.dispatchEvent(new CustomEvent("cocreate-editor-cursor-init", { detail: initDetail }));
-            const secondInitRoot = last(roots);
+            // Explicit handle destruction and reattachment replace the old event bridge.
+            const d = makeHost("host-direct-lifecycle");
+            const firstAttachment = attach(d.host, field("init"), getRange);
+            const firstInitOverlay = last(document.querySelectorAll("[data-editor-cursors]"));
+            firstAttachment.destroy();
+            const currentInitAttachment = attach(d.host, field("init"), getRange);
             const currentInitOverlay = last(document.querySelectorAll("[data-editor-cursors]"));
-            const repeatedInitSingleOverlay = document.querySelectorAll("[data-editor-cursors]").length === 4 &&
-                firstInitRoot !== secondInitRoot;
+            const directReplacementSingleOverlay = document.querySelectorAll("[data-editor-cursors]").length === 4 &&
+                firstInitOverlay?.isConnected === false && currentInitOverlay?.isConnected === true;
 
             // Disabled cursor attachments must retain the live selection snapshot
             // so an attribute transition can render without another remote event.
-            const disabledHost = makeHost("host-disabled-init");
+            const disabledHost = makeHost("host-disabled-direct");
             disabledHost.host.setAttribute("cursors", "false");
             await publishRemoteSelection(selection("disabled-init", "existing-peer", "remote-existing", 2, 2));
-            window.dispatchEvent(new CustomEvent("cocreate-editor-cursor-init", { detail: {
-                element: disabledHost.host, data: field("disabled-init"), getRange
-            }}));
+            const disabledAttachment = attach(disabledHost.host, field("disabled-init"), getRange);
             const disabledInitRoot = last(roots);
             await frame();
             const disabledInitHidden = markerCount(disabledInitRoot) === 0;
@@ -557,17 +558,20 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             viewportInstance2.destroy();
             iframeInstance.destroy();
             const iframeLoadListenerRemoved = frameLoadRemoves === 1;
-            window.dispatchEvent(new CustomEvent("cocreate-editor-cursor-remove", { detail: { element: d.host } }));
-            const removeEventClearedOverlay = currentInitOverlay?.isConnected === false;
             const overlayRemoved = overlayExistedBeforeDestroy && trackedOverlay?.isConnected === false;
+            currentInitAttachment.destroy();
+            disabledAttachment.destroy();
+            const directDestroyClearedOverlay = currentInitOverlay?.isConnected === false;
             return {
-                importRequestDispatched, methodsReturned, multipleCollaborators, collapsedCaretHasLabel,
+                startupRequestNotDispatched: requests.length === 0,
+                noHistoricalLifecycleListeners: cursorLifecycleListenerAdds === 0,
+                methodsReturned, multipleCollaborators, collapsedCaretHasLabel,
                 expandedRangeHasRangeAndCaret, fieldAndFrameFiltering, clippedMarkers, updatedCaretLabel,
                 localParticipantExcluded,
                 collaboratorRemoved, snapshotRendered, snapshotCleared, attributeRefreshCleared,
                 styleAttributeRefresh, classAttributeRefresh,
                 scrollResizeRefreshed, disconnectedNotRendered, reconnectedRendered,
-                repeatedInitSingleOverlay, disabledInitHidden, enabledWithoutSelectionEvent,
+                directReplacementSingleOverlay, disabledInitHidden, enabledWithoutSelectionEvent,
                 disabledTransitionCleared, removedAttributeRestored, repeatedTransitionsSingleOverlay,
                 snapshotAvoidedPositionsMap, noCursorSelectionListener: cursorSelectionListenerAdds === 0,
                 fieldRefreshLatestSnapshot, nonPublicationUsesCurrentSnapshot,
@@ -579,7 +583,7 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
                 frameLoadRegisteredOnce: frameLoadAdds === 1,
                 destroyBeforeLoadStayedDestroyed, unavailableDocumentHandled,
                 viewportMarkersClipped, viewportClipped, cleanupComplete, overlayRemoved, noPaintAfterDestroy,
-                removeEventClearedOverlay
+                directDestroyClearedOverlay
             };
         });
         assert.deepEqual(errors, [], "browser scenario should not raise page errors");
