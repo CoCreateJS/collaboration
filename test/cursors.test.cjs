@@ -232,6 +232,34 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             const repeatedInitSingleOverlay = document.querySelectorAll("[data-editor-cursors]").length === 4 &&
                 firstInitRoot !== secondInitRoot;
 
+            // Disabled cursor attachments must retain the live selection snapshot
+            // so an attribute transition can render without another remote event.
+            const disabledHost = makeHost("host-disabled-init");
+            disabledHost.host.setAttribute("cursors", "false");
+            const disabledSelection = selection("disabled-init", "existing-peer", "remote-existing", 2, 2);
+            window.dispatchEvent(new CustomEvent("cocreate-editor-cursor-init", { detail: {
+                element: disabledHost.host, data: field("disabled-init"), getRange,
+                getSelections: () => [disabledSelection]
+            }}));
+            const disabledInitRoot = last(roots);
+            await frame();
+            const disabledInitHidden = markerCount(disabledInitRoot) === 0;
+            disabledHost.host.setAttribute("cursors", "true");
+            await frame();
+            const enabledWithoutSelectionEvent = markerCount(disabledInitRoot) === 1;
+            disabledHost.host.setAttribute("cursors", "false");
+            await frame();
+            const disabledTransitionCleared = markerCount(disabledInitRoot) === 0;
+            disabledHost.host.removeAttribute("cursors");
+            await frame();
+            const removedAttributeRestored = markerCount(disabledInitRoot) === 1;
+            disabledHost.host.setAttribute("cursors", "false");
+            await frame();
+            disabledHost.host.setAttribute("cursors", "true");
+            await frame();
+            const repeatedTransitionsSingleOverlay = document.querySelectorAll("[data-editor-cursors]").length === 5 &&
+                markerCount(disabledInitRoot) === 1;
+
             // Verify iframe geometry and the parent-propagated scroll event path.
             const iframe = document.createElement("iframe");
             iframe.style.cssText = "position:fixed;left:180px;top:20px;width:180px;height:60px";
@@ -392,7 +420,9 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
                 collaboratorRemoved, snapshotRendered, snapshotCleared, attributeRefreshCleared,
                 styleAttributeRefresh, classAttributeRefresh,
                 scrollResizeRefreshed, disconnectedNotRendered, reconnectedRendered,
-                repeatedInitSingleOverlay, iframeRendered, iframeScrollRefreshed,
+                repeatedInitSingleOverlay, disabledInitHidden, enabledWithoutSelectionEvent,
+                disabledTransitionCleared, removedAttributeRestored, repeatedTransitionsSingleOverlay,
+                iframeRendered, iframeScrollRefreshed,
                 iframeRenderedAfterReplacement, nestedIframePresent, iframeRuntimeAbsent,
                 replacementWindowResizeRefreshed, repeatedLoadCoalesced,
                 iframeLoadListenerRemoved,

@@ -149,8 +149,7 @@ export function attachEditorCursors(element, data, getRange, resolve = value => 
 const editorCursors = new WeakMap();
 window.addEventListener("cocreate-editor-cursor-init", ({ detail }) => {
     const { element, data, getRange, resolve, getSelections } = detail || {};
-    if (!element || !data || typeof getRange !== "function" ||
-        element.getAttribute("cursors") === "false") return;
+    if (!element || !data || typeof getRange !== "function") return;
     editorCursors.get(element)?.destroy();
     editorCursors.set(element, attachEditorCursors(
         element, data, getRange, resolve, getSelections
