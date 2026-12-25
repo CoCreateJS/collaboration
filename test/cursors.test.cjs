@@ -232,12 +232,26 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             const repeatedInitSingleOverlay = document.querySelectorAll("[data-editor-cursors]").length === 4 &&
                 firstInitRoot !== secondInitRoot;
 
-            // Verify actual iframe document ranges and child-document scroll listening.
+            // Verify iframe geometry and the parent-propagated scroll event path.
             const iframe = document.createElement("iframe");
             iframe.style.cssText = "position:fixed;left:180px;top:20px;width:180px;height:60px";
             iframe.setAttribute("collaboration", "true");
             document.body.append(iframe);
             iframe.contentDocument.body.innerHTML = '<span id="frame-text">iframe selection text</span>';
+            let frameLoadHandler, frameLoadAdds = 0, frameLoadRemoves = 0;
+            const nativeFrameAdd = iframe.addEventListener.bind(iframe);
+            const nativeFrameRemove = iframe.removeEventListener.bind(iframe);
+            iframe.addEventListener = (type, listener, options) => {
+                if (type === "load") {
+                    if (!frameLoadHandler) frameLoadHandler = listener;
+                    if (listener === frameLoadHandler) frameLoadAdds++;
+                }
+                return nativeFrameAdd(type, listener, options);
+            };
+            iframe.removeEventListener = (type, listener, options) => {
+                if (type === "load" && listener === frameLoadHandler) frameLoadRemoves++;
+                return nativeFrameRemove(type, listener, options);
+            };
             let iframePaints = 0;
             const iframeInstance = attach(iframe, field("iframe"), getRange);
             const iframeRoot = last(roots);
@@ -247,11 +261,61 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             const iframeRendered = markerCount(iframeRoot) === 2;
             const iframeReplace = iframeRoot.replaceChildren.bind(iframeRoot);
             iframeRoot.replaceChildren = (...nodes) => { iframePaints++; return iframeReplace(...nodes); };
-            iframe.contentDocument.dispatchEvent(new Event("scroll", { bubbles: true }));
+            const beforePropagatedScroll = iframePaints;
+            iframe.dispatchEvent(new CustomEvent("scroll", {
+                bubbles: true, detail: { document: iframe.contentDocument }
+            }));
             await frame();
-            const iframeScrollRefreshed = iframePaints > 0;
-            iframe.dispatchEvent(new Event("editor-document-change"));
+            const iframeScrollRefreshed = iframePaints > beforePropagatedScroll;
+
+            const loaded = new Promise(resolve => iframe.addEventListener("load", resolve, { once: true }));
+            iframe.srcdoc = '<!doctype html><html><body><span id="frame-text">replacement selection text</span><iframe id="nested-frame" srcdoc="&lt;!doctype html&gt;&lt;html&gt;&lt;body&gt;nested&lt;/body&gt;&lt;/html&gt;"></iframe></body></html>';
+            await loaded;
             await frame();
+            const replacementDocument = iframe.contentDocument;
+            const iframeRuntimeAbsent = typeof iframe.contentWindow.CoCreate === "undefined";
+            event(selection("iframe", "iframe-peer", "remote-i", 0, 6));
+            await frame();
+            const iframeRenderedAfterReplacement = markerCount(iframeRoot) === 2;
+            const nestedIframePresent = !!replacementDocument.querySelector("#nested-frame")?.contentDocument;
+            const beforeResize = iframePaints;
+            replacementDocument.defaultView.dispatchEvent(new Event("resize"));
+            await frame();
+            const replacementWindowResizeRefreshed = iframePaints > beforeResize;
+            const beforeRepeatedLoads = iframePaints;
+            iframe.dispatchEvent(new Event("load"));
+            iframe.dispatchEvent(new Event("load"));
+            await frame();
+            const repeatedLoadCoalesced = iframePaints - beforeRepeatedLoads === 1;
+
+            const pendingFrame = document.createElement("iframe");
+            document.body.append(pendingFrame);
+            const overlaysBeforePendingLoad = document.querySelectorAll("[data-editor-cursors]").length;
+            const pendingInstance = attach(pendingFrame, field("pending-load"), getRange);
+            await frame();
+            const pendingLoaded = new Promise(resolve => pendingFrame.addEventListener("load", resolve, { once: true }));
+            pendingFrame.srcdoc = "<!doctype html><html><body>late load</body></html>";
+            pendingInstance.destroy();
+            await pendingLoaded;
+            await frame();
+            const destroyBeforeLoadStayedDestroyed =
+                document.querySelectorAll("[data-editor-cursors]").length === overlaysBeforePendingLoad;
+            pendingFrame.remove();
+
+            const unavailableFrame = document.createElement("iframe");
+            document.body.append(unavailableFrame);
+            const overlaysBeforeUnavailable = document.querySelectorAll("[data-editor-cursors]").length;
+            Object.defineProperty(unavailableFrame, "contentDocument", {
+                configurable: true,
+                get() { throw new DOMException("Frame document is unavailable", "SecurityError"); }
+            });
+            const unavailableInstance = attach(unavailableFrame, field("unavailable"), getRange);
+            unavailableFrame.dispatchEvent(new Event("load"));
+            await frame();
+            const unavailableDocumentHandled =
+                document.querySelectorAll("[data-editor-cursors]").length === overlaysBeforeUnavailable + 1;
+            unavailableInstance.destroy();
+            unavailableFrame.remove();
 
             const e = makeHost("host-scroll-clip");
             e.clip.style.width = "30px";
@@ -309,7 +373,7 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             await frame();
             event(selection("destroy", "late-peer", "remote-late", 1, 1));
             await frame();
-            const cleanupComplete = added.length === 4 && removed.length === 4 &&
+            const cleanupComplete = added.length === 3 && removed.length === 3 &&
                 added.every(type => removed.includes(type)) &&
                 observerDisconnects.includes("ResizeObserver") &&
                 observerDisconnects.includes("MutationObserver");
@@ -318,6 +382,7 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             instanceA.destroy(); instanceB.destroy(); snapshotInstance.destroy(); viewportInstance.destroy();
             viewportInstance2.destroy();
             iframeInstance.destroy();
+            const iframeLoadListenerRemoved = frameLoadRemoves === 1;
             window.dispatchEvent(new CustomEvent("cocreate-editor-cursor-remove", { detail: { element: d.host } }));
             const removeEventClearedOverlay = currentInitOverlay?.isConnected === false;
             const overlayRemoved = overlayExistedBeforeDestroy && trackedOverlay?.isConnected === false;
@@ -328,6 +393,11 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
                 styleAttributeRefresh, classAttributeRefresh,
                 scrollResizeRefreshed, disconnectedNotRendered, reconnectedRendered,
                 repeatedInitSingleOverlay, iframeRendered, iframeScrollRefreshed,
+                iframeRenderedAfterReplacement, nestedIframePresent, iframeRuntimeAbsent,
+                replacementWindowResizeRefreshed, repeatedLoadCoalesced,
+                iframeLoadListenerRemoved,
+                frameLoadRegisteredOnce: frameLoadAdds === 1,
+                destroyBeforeLoadStayedDestroyed, unavailableDocumentHandled,
                 viewportMarkersClipped, viewportClipped, cleanupComplete, overlayRemoved, noPaintAfterDestroy,
                 removeEventClearedOverlay
             };

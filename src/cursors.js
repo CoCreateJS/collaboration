@@ -107,13 +107,16 @@ export function attachEditorCursors(element, data, getRange, resolve = value => 
     };
     record.refresh = refresh;
     editors.add(record);
-    let inner;
+    let innerView;
     const watchDocument = () => {
-        inner?.removeEventListener("scroll", refresh, true);
-        inner?.defaultView?.removeEventListener("resize", refresh);
-        inner = element.tagName === "IFRAME" ? element.contentDocument : null;
-        inner?.addEventListener("scroll", refresh, true);
-        inner?.defaultView?.addEventListener("resize", refresh);
+        innerView?.removeEventListener("resize", refresh);
+        innerView = null;
+        try {
+            innerView = element.tagName === "IFRAME" ? element.contentDocument?.defaultView : null;
+        } catch {
+            innerView = null;
+        }
+        innerView?.addEventListener("resize", refresh);
         refresh();
     };
     const resize = new view.ResizeObserver(refresh);
@@ -125,7 +128,7 @@ export function attachEditorCursors(element, data, getRange, resolve = value => 
     element.addEventListener("input", refresh);
     element.addEventListener("editor-source-change", refresh);
     element.addEventListener("editor-render", refresh);
-    element.addEventListener("editor-document-change", watchDocument);
+    if (element.tagName === "IFRAME") element.addEventListener("load", watchDocument);
     watchDocument();
     const destroy = () => {
         editors.delete(record);
@@ -133,12 +136,11 @@ export function attachEditorCursors(element, data, getRange, resolve = value => 
         resize.disconnect(); attributes.disconnect();
         doc.removeEventListener("scroll", refresh, true);
         view.removeEventListener("resize", refresh);
-        inner?.removeEventListener("scroll", refresh, true);
-        inner?.defaultView?.removeEventListener("resize", refresh);
+        innerView?.removeEventListener("resize", refresh);
         element.removeEventListener("input", refresh);
         element.removeEventListener("editor-source-change", refresh);
         element.removeEventListener("editor-render", refresh);
-        element.removeEventListener("editor-document-change", watchDocument);
+        if (element.tagName === "IFRAME") element.removeEventListener("load", watchDocument);
         overlay.remove();
     };
     return { refresh, destroy };
