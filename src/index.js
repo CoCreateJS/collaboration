@@ -24,7 +24,7 @@ import { getValueFromObject, ulid, ulidDecode } from '@cocreate/utils';
 import { prepareChange, replaySequence, applyOperation, inverseChange, textDiff, serializeDeletions } from './sequence.js';
 import { anchorSelection, resolveSelection } from './selection.js';
 import { assignRun, clearRun, commitRun, reconcileRuns } from './runs.js';
-import { attachEditorCursors, publishCursorSelections } from './cursors.js';
+import { attachCursorOverlay, publishCursorSelections } from './cursors.js';
 
 /**
  * @typedef {Object} CRDTData
@@ -445,6 +445,32 @@ function getSelection(data) {
     const entry = object?.selections?.get(sender);
     return entry ? resolveSelection(object.sequence, entry.selection) : undefined;
 }
+
+/** Attach remote collaborator cursors to a live collaborative field.
+ * @public
+ * @param {Element} element - The rendered editor surface.
+ * @param {CRDTData} data - The field identity used by Collaboration.
+ * @param {Function} getRange - Resolves source offsets to a native DOM Range.
+ * @returns {{refresh: Function, destroy: Function}} The attachment lifecycle handle.
+ * @environment client
+ */
+function attachEditorCursors(element, data, getRange) {
+    return attachCursorOverlay(element, data, getRange, () => getSelections(data));
+}
+
+const editorCursors = new WeakMap();
+window.addEventListener("cocreate-editor-cursor-init", ({ detail }) => {
+    const { element, data, getRange } = detail || {};
+    if (!element || !data || typeof getRange !== "function") return;
+    editorCursors.get(element)?.destroy();
+    editorCursors.set(element, attachEditorCursors(element, data, getRange));
+});
+window.addEventListener("cocreate-editor-cursor-remove", ({ detail }) => {
+    const element = detail?.element;
+    editorCursors.get(element)?.destroy();
+    editorCursors.delete(element);
+});
+window.dispatchEvent(new Event("cocreate-editor-cursor-request"));
 
 function publishSelections(data, object) {
     const details = selectionDetails(object);

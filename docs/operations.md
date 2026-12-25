@@ -138,9 +138,15 @@ Optional `presence` carries display metadata such as userName and cursor colors.
 `cocreate-crdt-selection` exposes `selection` references and a `resolved`
 `{ anchor, head, start, end }` for the current source text (null for blur).
 Known selections are resolved again after subsequent edits. Editor owns browser
-selection capture and source-to-DOM mapping; its `cursors.js` renders remote
-presence. CRDT owns transport for both text and presence. Editor surfaces do not
-need the legacy Cursors package or Selection's former HTML-string position APIs.
+selection capture and source-to-DOM mapping; Collaboration's cursor renderer
+displays remote presence. Collaboration owns transport for both text and
+presence. Editor surfaces do not need the legacy Cursors package or Selection's
+former HTML-string position APIs.
+
+`attachEditorCursors(element, data, getRange)` attaches the renderer to a live
+field. Collaboration reads the field's current resolved selections internally;
+the caller supplies only the mode-specific source-offset-to-DOM-Range function.
+The returned handle provides `refresh()` and `destroy()` methods.
 
 For loaded fields, `updateSelection` anchors and caches the selection synchronously
 before returning its Promise. `crdt.getSelection({array, object, key})` synchronously

@@ -36,9 +36,11 @@ function setup({ frame = "local", client = frame } = {}) {
         CustomEvent: class {
             constructor(name, options) { this.type = name; this.detail = options.detail; }
         },
-        attachEditorCursors() {},
+        Event: class { constructor(type) { this.type = type; } },
+        attachCursorOverlay() {},
         publishCursorSelections() {},
-        window: { CoCreate: { db, socket }, dispatchEvent: event => events.push(event) }
+        window: { CoCreate: { db, socket }, addEventListener() {},
+            dispatchEvent: event => events.push(event) }
     });
     const source = fs.readFileSync(path.join(__dirname, "../src/index.js"), "utf8")
         .replace(/^import .*;\n/gm, "")
@@ -136,7 +138,9 @@ test("CRDT publishes field identity, collaborator presence, and resolved selecti
         const crdt = await import(`${pathToFileURL(crdtEntry).href}?cl031`);
         assert.equal(typeof crdt.attachEditorCursors, "function");
         assert.equal(crdt.default.attachEditorCursors, crdt.attachEditorCursors);
-        assert.equal(cursorListeners.has("cocreate-crdt-selection"), true);
+        assert.equal(cursorListeners.has("cocreate-crdt-selection"), false);
+        assert.equal(cursorListeners.has("cocreate-editor-cursor-init"), true);
+        assert.equal(cursorListeners.has("cocreate-editor-cursor-remove"), true);
     } finally {
         if (previousWindow === undefined) delete globalThis.window;
         else globalThis.window = previousWindow;

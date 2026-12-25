@@ -7,7 +7,6 @@ import { getSelectionRects } from "@cocreate/utils/selection";
 
 const editors = new Set();
 const sameField = (a, b) => ["array", "object", "key"].every(name => a[name] === b[name]);
-const sender = data => JSON.stringify([data.clientId, data.frameId]);
 const box = (a, b) => {
     const left = Math.max(a.left, b.left), top = Math.max(a.top, b.top);
     const right = Math.min(a.left + a.width, b.right);
@@ -42,8 +41,8 @@ function draw(record) {
     root.replaceChildren();
     if (!element.isConnected || element.getAttribute("collaboration") !== "true" ||
         element.getAttribute("cursors") === "false") return;
-    const positions = snapshot !== null ? snapshot :
-        record.getSelections?.() || record.positions?.values() || [];
+    const positions = snapshot !== null ? snapshot : record.getSelections();
+    const localFrame = window.CoCreate?.socket?.frameId;
     const doc = element.ownerDocument, field = element.getBoundingClientRect();
     const viewport = { left: 0, top: 0, right: doc.documentElement.clientWidth,
         bottom: doc.documentElement.clientHeight };
@@ -60,11 +59,10 @@ function draw(record) {
         }
     }
     for (const data of positions) {
-        if (!data.socketId || !data.resolved) continue;
+        if (!data.socketId || !data.resolved || (localFrame && data.frameId === localFrame)) continue;
         try {
-            const resolved = record.resolve(data.resolved);
             const geometry = getSelectionRects(
-                element, resolved.anchor, resolved.head, record.getRange
+                element, data.resolved.anchor, data.resolved.head, record.getRange
             );
             const frame = element.tagName === "IFRAME";
             const scaleX = frame ? field.width / (element.offsetWidth || field.width) : 1;
@@ -75,7 +73,7 @@ function draw(record) {
                 width: rect.width * scaleX, height: rect.height * scaleY
             } : rect;
             const color = data.presence?.background || data.presence?.color || "#6366f1";
-            if (resolved.anchor !== resolved.head)
+            if (data.resolved.anchor !== data.resolved.head)
                 for (const rect of geometry.selection) mark(doc, root, box(translate(rect), clip), color);
             mark(doc, root, box(translate(geometry.caret), clip), color, true,
                 String(data.presence?.userName || data.clientId || ""));
@@ -85,10 +83,8 @@ function draw(record) {
     }
 }
 
-/** Attach the lightweight remote cursor overlay to a live CRDT editor.  * @public
- * @environment client
- */
-export function attachEditorCursors(element, data, getRange, resolve = value => value, getSelections) {
+/** Attach a cursor overlay with a Collaboration-owned selection reader. */
+export function attachCursorOverlay(element, data, getRange, getSelections) {
     const doc = element.ownerDocument, view = doc.defaultView;
     const overlay = doc.createElement("div");
     overlay.setAttribute("data-editor-cursors", "");
@@ -97,8 +93,7 @@ export function attachEditorCursors(element, data, getRange, resolve = value => 
     const root = overlay.attachShadow({ mode: "closed" });
     doc.documentElement.append(overlay);
     const record = {
-        element, data, root, getRange, resolve, getSelections,
-        positions: getSelections ? null : new Map(), pending: null, pendingSelections: null
+        element, data, root, getRange, getSelections, pending: null, pendingSelections: null
     };
     const schedule = () => {
         if (record.pending !== null) return;
@@ -112,7 +107,6 @@ export function attachEditorCursors(element, data, getRange, resolve = value => 
         record.pendingSelections = null;
         schedule();
     };
-    record.refresh = refresh;
     record.schedule = schedule;
     editors.add(record);
     let innerView;
@@ -155,46 +149,13 @@ export function attachEditorCursors(element, data, getRange, resolve = value => 
     return { refresh, destroy };
 }
 
-const editorCursors = new WeakMap();
-window.addEventListener("cocreate-editor-cursor-init", ({ detail }) => {
-    const { element, data, getRange, resolve, getSelections } = detail || {};
-    if (!element || !data || typeof getRange !== "function") return;
-    editorCursors.get(element)?.destroy();
-    editorCursors.set(element, attachEditorCursors(
-        element, data, getRange, resolve, getSelections
-    ));
-});
-window.addEventListener("cocreate-editor-cursor-remove", ({ detail }) => {
-    const element = detail?.element;
-    editorCursors.get(element)?.destroy();
-    editorCursors.delete(element);
-});
-
 export function publishCursorSelections(data, selections) {
     for (const record of editors) {
-        if (!record.getSelections || !sameField(record.data, data)) continue;
+        if (!sameField(record.data, data)) continue;
         record.pendingSelections = selections;
         record.schedule();
     }
 }
-
-window.addEventListener("cocreate-crdt-selection", ({ detail }) => {
-    if (!detail?.socketId) return;
-    const localFrame = window.CoCreate?.socket?.frameId;
-    if (localFrame && detail.frameId === localFrame) return;
-    for (const record of editors) {
-        if (!record.positions) continue;
-        if (!sameField(record.data, detail)) continue;
-        const id = sender(detail);
-        if (detail.selection === null || !detail.resolved) record.positions.delete(id);
-        else record.positions.set(id, detail);
-        record.refresh();
-    }
-});
-
-window.dispatchEvent(new Event("cocreate-editor-cursor-request"));
-
-export default { attachEditorCursors };
 
 /**
  *

@@ -17,6 +17,7 @@ test("the ESM package exposes named and default attachEditorCursors APIs", async
     try {
         const module = await import(`${pathToFileURL(path.join(root, "src/index.js")).href}?cl022`);
         assert.equal(typeof module.attachEditorCursors, "function");
+        assert.equal(module.attachEditorCursors.length, 3);
         assert.equal(typeof module.default, "object");
         assert.equal(module.default.attachEditorCursors, module.attachEditorCursors);
     } finally {
@@ -85,6 +86,12 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             };
             const requests = [];
             window.addEventListener("cocreate-editor-cursor-request", () => requests.push(true));
+            const nativeWindowAdd = window.addEventListener.bind(window);
+            let selectionListenerAdds = 0;
+            window.addEventListener = (type, ...args) => {
+                if (type === "cocreate-crdt-selection") selectionListenerAdds++;
+                return nativeWindowAdd(type, ...args);
+            };
             await new Promise((resolve, reject) => {
                 const script = document.createElement("script");
                 script.src = "/bundle.js";
@@ -92,6 +99,8 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
                 script.onerror = reject;
                 document.head.append(script);
             });
+            const cursorSelectionListenerAdds = selectionListenerAdds;
+            window.addEventListener = nativeWindowAdd;
             const api = window.CursorsTestBundle;
             const moduleApi = api.default || api;
             const attach = moduleApi.attachEditorCursors || api.attachEditorCursors;
@@ -120,7 +129,9 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
                 document.body.append(clip);
                 return { clip, host };
             };
+            const rangeCalls = [];
             const getRange = (element, start, end) => {
+                rangeCalls.push({ element, start, end });
                 const doc = element.tagName === "IFRAME" ? element.contentDocument : element.ownerDocument;
                 const text = element.tagName === "IFRAME"
                     ? doc.querySelector("#frame-text").firstChild
@@ -131,7 +142,30 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
                 return range;
             };
             const field = (key = "body") => ({ array: "docs", object: "note", key });
-            const event = detail => window.dispatchEvent(new CustomEvent("cocreate-crdt-selection", { detail }));
+            const seededFields = new Set();
+            const fieldId = data => JSON.stringify([data.array, data.object, data.key]);
+            const seedField = async data => {
+                const id = fieldId(data);
+                if (seededFields.has(id)) return;
+                await moduleApi.updateText({ ...data, start: 0, length: 0,
+                    value: "one two three four five six seven eight", realtime: false,
+                    save: "false", crud: "false" });
+                seededFields.add(id);
+            };
+            const selectionClocks = new Map();
+            const publishRemoteSelection = async detail => {
+                await seedField(detail);
+                const id = JSON.stringify([fieldId(detail), detail.clientId, detail.frameId]);
+                const selectionClock = (selectionClocks.get(id) || 0) + 1;
+                selectionClocks.set(id, selectionClock);
+                receiveCollaborativeChange({ socketId: detail.socketId, data: {
+                    array: detail.array, object: detail.object, key: detail.key, type: "selection",
+                    clientId: detail.clientId, frameId: detail.frameId, selectionClock,
+                    selection: detail.selection === null ? null : {
+                        anchor: detail.resolved.anchor, head: detail.resolved.head
+                    }, presence: detail.presence
+                }});
+            };
             const selection = (key, clientId, frameId, anchor, head, extra = {}) => ({
                 ...field(key), socketId: `${clientId}-${frameId}`, clientId, frameId,
                 selection: { anchor: { left: null, right: null, affinity: "left" },
@@ -147,15 +181,13 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             const liveField = { array: "docs", object: "live", key: "body",
                 scope: "cursor-refresh-test", realtime: true, save: "false", crud: "false" };
             await moduleApi.updateText({ ...liveField, start: 0, value: "one two three four five six seven eight" });
+            seededFields.add(fieldId(liveField));
             const liveHostA = makeHost("host-live-a"), liveHostB = makeHost("host-live-b");
-            let liveSnapshotReads = 0;
-            const readLiveSelections = () => { liveSnapshotReads++; return moduleApi.getSelections(liveField); };
-            const liveA = attach(liveHostA.host, liveField, getRange, value => value, readLiveSelections);
+            const liveA = attach(liveHostA.host, liveField, getRange);
             const liveRootA = last(roots);
-            const liveB = attach(liveHostB.host, liveField, getRange, value => value, readLiveSelections);
+            const liveB = attach(liveHostB.host, liveField, getRange);
             const liveRootB = last(roots);
             await frame();
-            liveSnapshotReads = 0;
             let livePublicEvents = 0, reentered = false;
             const reentrantListener = ({ detail }) => {
                 if (detail.clientId !== "remote-peer") return;
@@ -183,14 +215,20 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             await frame();
             window.removeEventListener("cocreate-crdt-selection", reentrantListener);
             const liveResolved = moduleApi.getSelections(liveField);
-            const fieldRefreshLatestSnapshot = livePublicEvents === 4 && liveSnapshotReads === 0 &&
+            const fieldRefreshLatestSnapshot = livePublicEvents === 4 &&
                 liveRootA.children.length === 2 && liveRootB.children.length === 2 &&
                 liveRootA.children[0]?.querySelector("span")?.textContent === "newest-publication" &&
                 liveRootB.children[0]?.querySelector("span")?.textContent === "newest-publication" &&
                 liveResolved.find(data => data.clientId === "remote-peer")?.resolved.anchor === 6;
+            await moduleApi.updateText({ ...liveField, realtime: false, start: 0, length: 0, value: "?" });
+            const currentAnchor = moduleApi.getSelections(liveField)
+                .find(data => data.clientId === "remote-peer")?.resolved.anchor;
+            const rangeCallStart = rangeCalls.length;
             liveA.refresh();
             await frame();
-            const nonPublicationUsesCurrentSnapshot = liveSnapshotReads === 1 &&
+            const nonPublicationUsesCurrentSnapshot = currentAnchor === 7 &&
+                rangeCalls.slice(rangeCallStart).some(call => call.element === liveHostA.host &&
+                    call.start === currentAnchor && call.end === currentAnchor) &&
                 liveRootA.children[0]?.querySelector("span")?.textContent === "newest-publication";
             receiveCollaborativeChange({ socketId: "remote-socket", data: {
                 ...liveField, type: "selection", clientId: "remote-peer", frameId: "remote-frame",
@@ -219,12 +257,15 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             await frame();
             const methodsReturned = typeof instanceA.refresh === "function" && typeof instanceA.destroy === "function";
 
-            event(selection("body", "peer-one", "remote-a", 1, 1));
-            event(selection("body", "peer-two", "remote-b", 0, 6));
-            event(selection("body", "local-user", "local-frame", 2, 2));
-            event(selection("other", "other-field", "remote-c", 1, 1));
+            await publishRemoteSelection(selection("body", "peer-one", "remote-a", 1, 1));
+            await publishRemoteSelection(selection("body", "peer-two", "remote-b", 0, 6));
+            await moduleApi.updateSelection({ ...field("body"), realtime: true,
+                selection: { anchor: 2, head: 2 }, presence: { userName: "local-user" } });
+            await publishRemoteSelection(selection("other", "other-field", "remote-c", 1, 1));
             await frame();
             const multipleCollaborators = markerCount(rootA) === 3;
+            const localParticipantExcluded = [...rootA.children].every(node =>
+                node.querySelector("span")?.textContent !== "local-client");
             const collapsedCaretHasLabel = rootA.children[0]?.querySelector("span")?.textContent === "peer-one";
             const expandedRangeHasRangeAndCaret = rootA.children[1]?.style.opacity === "0.22" &&
                 rootA.children[2]?.style.width === "2px";
@@ -236,21 +277,23 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             });
 
             // Existing CRDT payload shape supports an update and a null-selection removal.
-            event(selection("body", "peer-one", "remote-a", 4, 4));
+            await publishRemoteSelection(selection("body", "peer-one", "remote-a", 4, 4));
             await frame();
             const updatedCaretLabel = [...rootA.children].some(node => node.querySelector("span")?.textContent === "peer-one");
-            event(selection("body", "peer-one", "remote-a", 0, 0, { selection: null, resolved: null }));
+            await publishRemoteSelection(selection("body", "peer-one", "remote-a", 0, 0,
+                { selection: null, resolved: null }));
             await frame();
             const collaboratorRemoved = markerCount(rootA) === 2;
 
-            // A supplied snapshot replaces event-maintained collaborator state on redraw.
+            // Cursor attachments read the current authoritative field snapshot directly.
             const c = makeHost("host-snapshot");
-            let snapshot = [selection("snap", "snapshot-user", "remote-s", 2, 2)];
-            const snapshotInstance = attach(c.host, field("snap"), getRange, value => value, () => snapshot);
+            await publishRemoteSelection(selection("snap", "snapshot-user", "remote-s", 2, 2));
+            const snapshotInstance = attach(c.host, field("snap"), getRange);
             const snapshotRoot = last(roots);
             await frame();
             const snapshotRendered = markerCount(snapshotRoot) === 1;
-            snapshot = [];
+            await publishRemoteSelection(selection("snap", "snapshot-user", "remote-s", 0, 0,
+                { selection: null, resolved: null }));
             snapshotInstance.refresh();
             await frame();
             const snapshotCleared = markerCount(snapshotRoot) === 0;
@@ -309,10 +352,9 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             // so an attribute transition can render without another remote event.
             const disabledHost = makeHost("host-disabled-init");
             disabledHost.host.setAttribute("cursors", "false");
-            const disabledSelection = selection("disabled-init", "existing-peer", "remote-existing", 2, 2);
+            await publishRemoteSelection(selection("disabled-init", "existing-peer", "remote-existing", 2, 2));
             window.dispatchEvent(new CustomEvent("cocreate-editor-cursor-init", { detail: {
-                element: disabledHost.host, data: field("disabled-init"), getRange,
-                getSelections: () => [disabledSelection]
+                element: disabledHost.host, data: field("disabled-init"), getRange
             }}));
             const disabledInitRoot = last(roots);
             await frame();
@@ -333,8 +375,10 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             const repeatedTransitionsSingleOverlay = document.querySelectorAll("[data-editor-cursors]").length === 5 &&
                 markerCount(disabledInitRoot) === 1;
 
-            // Snapshot-backed attachments render directly without allocating or
-            // mutating the event-fed fallback Map. Callers without a snapshot keep it.
+            // Every attachment reads authoritative selections without allocating a
+            // per-attachment positions Map or listening to participant events.
+            const snapshotMapEntry = selection("snapshot-map", "snapshot-peer", "remote-snapshot", 2, 2);
+            await publishRemoteSelection(snapshotMapEntry);
             const NativeMap = window.Map;
             const nativeSet = NativeMap.prototype.set;
             const nativeClear = NativeMap.prototype.clear;
@@ -347,34 +391,13 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
                 constructor(...args) { super(...args); mapMetrics.allocations++; }
             };
             const snapshotMapHost = makeHost("host-snapshot-map");
-            const snapshotMapEntry = selection("snapshot-map", "snapshot-peer", "remote-snapshot", 2, 2);
             const snapshotMapBefore = { ...mapMetrics };
-            const snapshotMapInstance = attach(snapshotMapHost.host, field("snapshot-map"), getRange,
-                value => value, () => [snapshotMapEntry]);
-            await frame();
-            event(snapshotMapEntry);
+            const snapshotMapInstance = attach(snapshotMapHost.host, field("snapshot-map"), getRange);
             await frame();
             const snapshotMapOperations = Object.fromEntries(Object.keys(mapMetrics).map(key =>
                 [key, mapMetrics[key] - snapshotMapBefore[key]]));
             snapshotMapInstance.destroy();
             snapshotMapHost.clip.remove();
-
-            const fallbackHost = makeHost("host-event-fallback");
-            const fallbackMapBefore = { ...mapMetrics };
-            const fallbackInstance = attach(fallbackHost.host, field("event-fallback"), getRange);
-            await frame();
-            const fallbackMapAfterAttach = { ...mapMetrics };
-            event(selection("event-fallback", "fallback-peer", "remote-fallback", 2, 2));
-            await frame();
-            const fallbackMapOperations = {
-                allocations: fallbackMapAfterAttach.allocations - fallbackMapBefore.allocations,
-                sets: mapMetrics.sets - fallbackMapAfterAttach.sets,
-                clears: mapMetrics.clears - fallbackMapAfterAttach.clears,
-                deletes: mapMetrics.deletes - fallbackMapAfterAttach.deletes
-            };
-            const fallbackRendered = markerCount(last(roots)) > 0;
-            fallbackInstance.destroy();
-            fallbackHost.clip.remove();
             window.Map = NativeMap;
             NativeMap.prototype.set = nativeSet;
             NativeMap.prototype.clear = nativeClear;
@@ -382,9 +405,6 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             const snapshotAvoidedPositionsMap = snapshotMapOperations.allocations === 0 &&
                 snapshotMapOperations.sets === 0 && snapshotMapOperations.clears === 0 &&
                 snapshotMapOperations.deletes === 0;
-            const fallbackRetainedEventMap = fallbackMapOperations.allocations === 1 &&
-                fallbackMapOperations.sets === 1 && fallbackMapOperations.clears === 0 &&
-                fallbackMapOperations.deletes === 0 && fallbackRendered;
 
             // Verify iframe geometry and the parent-propagated scroll event path.
             const iframe = document.createElement("iframe");
@@ -410,7 +430,7 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             const iframeInstance = attach(iframe, field("iframe"), getRange);
             const iframeRoot = last(roots);
             await frame();
-            event(selection("iframe", "iframe-peer", "remote-i", 0, 6));
+            await publishRemoteSelection(selection("iframe", "iframe-peer", "remote-i", 0, 6));
             await frame();
             const iframeRendered = markerCount(iframeRoot) === 2;
             const iframeReplace = iframeRoot.replaceChildren.bind(iframeRoot);
@@ -428,7 +448,7 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             await frame();
             const replacementDocument = iframe.contentDocument;
             const iframeRuntimeAbsent = typeof iframe.contentWindow.CoCreate === "undefined";
-            event(selection("iframe", "iframe-peer", "remote-i", 0, 6));
+            await publishRemoteSelection(selection("iframe", "iframe-peer", "remote-i", 0, 6));
             await frame();
             const iframeRenderedAfterReplacement = markerCount(iframeRoot) === 2;
             const nestedIframePresent = !!replacementDocument.querySelector("#nested-frame")?.contentDocument;
@@ -476,7 +496,7 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             const viewportInstance = attach(e.host, field("viewport"), getRange);
             const viewportRoot = last(roots);
             await frame();
-            event(selection("viewport", "viewport-peer", "remote-v", 0, 6));
+            await publishRemoteSelection(selection("viewport", "viewport-peer", "remote-v", 0, 6));
             await frame();
             const scrollClip = e.clip.getBoundingClientRect();
             const viewportMarkersClipped = [...viewportRoot.children].length > 0 &&
@@ -490,7 +510,7 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             const viewportInstance2 = attach(f.host, field("viewport-2"), getRange);
             const viewportRoot2 = last(roots);
             await frame();
-            event(selection("viewport-2", "viewport-peer-2", "remote-v2", 0, 6));
+            await publishRemoteSelection(selection("viewport-2", "viewport-peer-2", "remote-v2", 0, 6));
             await frame();
             const viewportRight = f.clip.getBoundingClientRect().right;
             const viewportClipped = [...viewportRoot2.children].length > 0 &&
@@ -525,7 +545,7 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             destroyInstance.refresh();
             destroyInstance.destroy();
             await frame();
-            event(selection("destroy", "late-peer", "remote-late", 1, 1));
+            await publishRemoteSelection(selection("destroy", "late-peer", "remote-late", 1, 1));
             await frame();
             const cleanupComplete = added.length === 3 && removed.length === 3 &&
                 added.every(type => removed.includes(type)) &&
@@ -543,12 +563,13 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             return {
                 importRequestDispatched, methodsReturned, multipleCollaborators, collapsedCaretHasLabel,
                 expandedRangeHasRangeAndCaret, fieldAndFrameFiltering, clippedMarkers, updatedCaretLabel,
+                localParticipantExcluded,
                 collaboratorRemoved, snapshotRendered, snapshotCleared, attributeRefreshCleared,
                 styleAttributeRefresh, classAttributeRefresh,
                 scrollResizeRefreshed, disconnectedNotRendered, reconnectedRendered,
                 repeatedInitSingleOverlay, disabledInitHidden, enabledWithoutSelectionEvent,
                 disabledTransitionCleared, removedAttributeRestored, repeatedTransitionsSingleOverlay,
-                snapshotAvoidedPositionsMap, fallbackRetainedEventMap,
+                snapshotAvoidedPositionsMap, noCursorSelectionListener: cursorSelectionListenerAdds === 0,
                 fieldRefreshLatestSnapshot, nonPublicationUsesCurrentSnapshot,
                 fieldRefreshClearSnapshot, allFieldSelectionsCleared,
                 iframeRendered, iframeScrollRefreshed,
