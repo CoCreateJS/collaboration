@@ -38,7 +38,7 @@ function mark(doc, root, rect, color, caret = false, name = "") {
 function draw(record) {
     const { element, root, positions } = record;
     root.replaceChildren();
-    if (!element.isConnected || element.getAttribute("crdt") !== "true" ||
+    if (!element.isConnected || element.getAttribute("collaboration") !== "true" ||
         element.getAttribute("cursors") === "false") return;
     const snapshot = record.getSelections?.();
     if (snapshot) {
@@ -193,7 +193,7 @@ export default { attachEditorCursors };
 
 /**
  *
- * @name crdt
+ * @name collaboration
  * @kind attribute
  * @environment client
  */

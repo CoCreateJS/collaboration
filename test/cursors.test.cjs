@@ -106,7 +106,7 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
                 const host = document.createElement("div");
                 host.id = id;
                 host.contentEditable = "true";
-                host.setAttribute("crdt", "true");
+                host.setAttribute("collaboration", "true");
                 host.style.cssText = "position:relative;white-space:pre;overflow:visible;width:400px;font:16px monospace;line-height:20px";
                 host.innerHTML = `<span>${text}</span>`;
                 clip.append(host);
@@ -235,7 +235,7 @@ test("browser cursor rendering, selection events, clipping, and lifecycle", asyn
             // Verify actual iframe document ranges and child-document scroll listening.
             const iframe = document.createElement("iframe");
             iframe.style.cssText = "position:fixed;left:180px;top:20px;width:180px;height:60px";
-            iframe.setAttribute("crdt", "true");
+            iframe.setAttribute("collaboration", "true");
             document.body.append(iframe);
             iframe.contentDocument.body.innerHTML = '<span id="frame-text">iframe selection text</span>';
             let iframePaints = 0;
