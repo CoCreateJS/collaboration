@@ -548,7 +548,7 @@ test("browser cursor rendering, authoritative selections, clipping, and lifecycl
             await frame();
             await publishRemoteSelection(selection("destroy", "late-peer", "remote-late", 1, 1));
             await frame();
-            const cleanupComplete = added.length === 3 && removed.length === 3 &&
+            const cleanupComplete = added.length === 1 && removed.length === 1 && added[0] === "input" &&
                 added.every(type => removed.includes(type)) &&
                 observerDisconnects.includes("ResizeObserver") &&
                 observerDisconnects.includes("MutationObserver");

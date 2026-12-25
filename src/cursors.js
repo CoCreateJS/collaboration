@@ -128,8 +128,6 @@ export function attachCursorOverlay(element, data, getRange, getSelections) {
     doc.addEventListener("scroll", refresh, true);
     view.addEventListener("resize", refresh);
     element.addEventListener("input", refresh);
-    element.addEventListener("editor-source-change", refresh);
-    element.addEventListener("editor-render", refresh);
     if (element.tagName === "IFRAME") element.addEventListener("load", watchDocument);
     watchDocument();
     const destroy = () => {
@@ -141,8 +139,6 @@ export function attachCursorOverlay(element, data, getRange, getSelections) {
         view.removeEventListener("resize", refresh);
         innerView?.removeEventListener("resize", refresh);
         element.removeEventListener("input", refresh);
-        element.removeEventListener("editor-source-change", refresh);
-        element.removeEventListener("editor-render", refresh);
         if (element.tagName === "IFRAME") element.removeEventListener("load", watchDocument);
         overlay.remove();
     };
