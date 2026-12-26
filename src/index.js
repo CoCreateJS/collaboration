@@ -209,7 +209,7 @@ function insertChange(data) {
         if (!remote) {
             const detail = { ...data, start: 0, length: object.text.length, value: object.text, string: object.text };
             if (element && !isRealtime(data))
-                localChange({ ...detail, elements: [element] }, object.text);
+                localChange(localUpdateDetail(detail, data, element), object.text);
             else if (isRealtime(data)) localChange(detail, object.text);
         }
         return false;
@@ -271,7 +271,7 @@ function insertChange(data) {
     const detail = { ...payload, ...textDiff(before, object.text), operation: change,
         string: object.text };
     if (element && !remote && !isRealtime(data))
-        localChange({ ...detail, elements: [element] }, object.text);
+        localChange(localUpdateDetail(detail, data, element), object.text);
     else if (remote || isRealtime(data)) localChange(detail, object.text);
     let selection = data.selection;
     if (!remote && captureSelection) {
@@ -290,6 +290,12 @@ function insertChange(data) {
     if (remote || isRealtime(data)) publishSelections(data, object);
     if (!remote && isRealtime(data) && data.save !== 'false') persistChange(data, change);
     return true;
+}
+
+function localUpdateDetail(detail, data, element) {
+    if (data.scope || !data.array || !data.object || !data.key)
+        return { ...detail, elements: [element] };
+    return detail;
 }
 
 /**

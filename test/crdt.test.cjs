@@ -819,6 +819,78 @@ test('private drafts retain CRDT history without notifying peers or storage', as
     assert.equal(s.requests.length,0);
 });
 
+test('unscoped local updates with complete field identity use field-level UI routing', async () => {
+    const s=setup(),element={id:'shared-editor'};
+    const data={array:'notes',object:'record',key:'content',read:'false',realtime:false,element};
+    await s.api.getText(data);
+    s.events.length=0;
+    await s.api.updateText({...data,start:0,value:'draft'});
+    const event=s.events.at(-1);
+    assert.equal(event.type,'cocreate-crdt-update');
+    assert.equal(event.detail.string,'draft');
+    assert.equal('elements' in event.detail,false);
+    assert.equal(await s.api.getText(data),'draft');
+    assert.equal(s.packets.length,0);
+    assert.equal(s.requests.length,0);
+    assert.equal(s.events.filter(entry=>entry.type==='cocreate-crdt-selection').length,0);
+});
+
+test('unscoped local updates publish snapshot fallback without an explicit target', async () => {
+    const s=setup(),element={id:'shared-editor'};
+    const data={array:'notes',object:'record',key:'content',read:'false',realtime:false,element};
+    await s.api.getText(data);
+    await s.api.updateText({...data,start:0,value:'A'});
+    await s.api.updateText({...data,start:1,value:'B'});
+    await s.internal.createSnapshot({...data,save:'false'},2,0);
+    const object=s.internal.objects[s.internal.getName(data)];
+    const count=object.changeLog.length;
+    s.events.length=0;
+    await s.api.updateText({...data,id:'0'.repeat(26),start:0,length:0,value:'ignored'});
+    const event=s.events.at(-1);
+    assert.equal(event.type,'cocreate-crdt-update');
+    assert.equal(event.detail.string,'AB');
+    assert.equal('elements' in event.detail,false);
+    assert.equal(await s.api.getText(data),'AB');
+    assert.equal(object.changeLog.length,count);
+    assert.equal(s.packets.length,0);
+    assert.equal(s.requests.length,0);
+});
+
+test('incomplete identity keeps non-realtime local updates targeted', async () => {
+    const s=setup(),element={id:'incomplete-editor'};
+    const data={array:'notes',object:'record',read:'false',realtime:false,element};
+    await s.api.getText(data);
+    s.events.length=0;
+    await s.api.updateText({...data,start:0,value:'draft'});
+    const event=s.events.at(-1);
+    assert.equal(event.type,'cocreate-crdt-update');
+    assert.equal(event.detail.elements[0],element);
+    assert.equal(event.detail.string,'draft');
+    const emptyKey={...data,key:''};
+    await s.api.getText(emptyKey);
+    s.events.length=0;
+    await s.api.updateText({...emptyKey,start:0,value:'draft'});
+    assert.equal(s.events.at(-1).detail.elements[0],element);
+    assert.equal(s.packets.length,0);
+    assert.equal(s.requests.length,0);
+});
+
+test('realtime local updates keep field-wide publication and persistence', async () => {
+    const s=setup(),element={id:'realtime-editor'};
+    const data={...field,element,start:0,value:'draft'};
+    await s.api.getText(data);
+    s.events.length=0;
+    await s.api.updateText(data);
+    const event=s.events.at(-1);
+    assert.equal(event.type,'cocreate-crdt-update');
+    assert.equal(event.detail.string,'draft');
+    assert.equal('elements' in event.detail,false);
+    assert.equal(s.packets.length,1);
+    assert.equal('element' in s.packets[0].data,false);
+    assert.ok(s.requests.some(request=>request.metadata==='crdt-change'));
+    assert.ok(s.requests.some(request=>request.metadata==='crdt-updateobject'));
+});
+
 test('realtime must be explicitly true before CRDT publishes a change', async () => {
     const s=setup();
     const local={array:'notes',object:'record',key:'content',read:'false',scope:'editor'};

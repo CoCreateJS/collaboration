@@ -63,10 +63,16 @@ await crdt.updateText({ array, object, key, realtime: true, start: 2, value: '!'
 // This operation starts a new run with its own ID.
 ```
 
-Only `realtime: true` publishes an operation to other elements, the socket, or
-storage. A private editor can provide a stable, editor-specific `scope` and
+Only `realtime: true` propagates an operation to other clients, sends socket
+packets, or persists CRDT and document data (subject to `save` and `crud`). In
+the current browser, an unscoped non-realtime update with complete
+`array`/`object`/`key` identity is reconciled by every active Editor bound to that
+field. This local update does not send a socket packet or request persistence.
+
+A private editor can provide a stable, editor-specific `scope` and
 `initialValue` to keep its history in memory. It can also provide the originating
 `element`; CRDT returns the update event with that element as its sole target.
+Updates with incomplete field identity retain the same target-only behavior.
 The element reference is excluded from the history log and socket packet. Undo
 and redo use the same scope. A Save action can publish the completed string with
 a separate realtime `replaceText` call against the shared array/object/key.
