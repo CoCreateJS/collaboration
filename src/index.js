@@ -386,7 +386,8 @@ function initSocket() {
     window.CoCreate.socket.listen('crdt', handleSocketChange);
 }
 
-if (window.CoCreate?.socket) initSocket();
+if (typeof window.CoCreate?.socket?.listen === 'function')
+    initSocket();
 else document.addEventListener('socketLoaded', initSocket, { once: true });
 
 function receiveChange(data) {
